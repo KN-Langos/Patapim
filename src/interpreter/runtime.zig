@@ -77,8 +77,8 @@ pub const RuntimeValue = union(ValueType) {
                 return string.toOwnedSlice();
             },
             .Null => allocator.dupe(u8, "null"),
-            .Function => std.fmt.allocPrint(allocator, "Function with body id {}", .{self.Function.body_id}),
-            .NativeFunction => std.fmt.allocPrint(allocator, "Native function: {s} from library.", .{self.NativeFunction.name}),
+            .Function => |function| std.fmt.allocPrint(allocator, "Function with body id {}", .{function.body_id}),
+            .NativeFunction => |native| std.fmt.allocPrint(allocator, "Native function: {s} from library.", .{native.name}),
             .IntrinsicFunction => |ptr| std.fmt.allocPrint(allocator, "Intrinsic function at {*}", .{ptr.ptr}),
             .Module => |module| std.fmt.allocPrint(allocator, "module {s}", .{module.path}),
             .Enum => |enum_type| std.fmt.allocPrint(allocator, "enum {s}", .{enum_type.name}),
@@ -89,21 +89,18 @@ pub const RuntimeValue = union(ValueType) {
 
                 try string.writer().print("{s} {{", .{if (struct_value.type) |t| t.name else "anonymous"});
 
-                var keys = struct_value.fields.keyIterator();
-                var values = struct_value.fields.valueIterator();
+                var fields = struct_value.fields.iterator();
                 var first = true;
 
-                while (keys.next()) |key| {
-                    const value = values.next().?;
-
+                while (fields.next()) |field| {
                     if (!first) {
                         try string.appendSlice(", ");
                     }
                     first = false;
 
-                    try string.writer().print("{s}: ", .{key.*});
+                    try string.writer().print("{s}: ", .{field.key_ptr.*});
 
-                    const value_string = try value.*.toString(allocator);
+                    const value_string = try field.value_ptr.toString(allocator);
                     defer allocator.free(value_string);
                     try string.appendSlice(value_string);
                 }
