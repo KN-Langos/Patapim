@@ -20,6 +20,7 @@ pub const evalBinaryExpr = operators.evalBinaryExpr;
 pub const evalUnaryExpr = operators.evalUnaryExpr;
 pub const isTruthy = operators.isTruthy;
 pub const evalConditional = control_flow.evalConditional;
+pub const evalSwitch = control_flow.evalSwitch;
 pub const evalInlineConditional = control_flow.evalInlineConditional;
 pub const evalLoop = control_flow.evalLoop;
 pub const evalWhile = control_flow.evalWhile;
@@ -280,6 +281,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         .native_function_decl => self.evalNativeFunctionDeclaration(tree, node, env),
         .function_call => return try self.evalFunctionCall(tree, node, env),
         .conditional => return try self.evalConditional(tree, node, env),
+        .switch_statement => return try self.evalSwitch(tree, node, env),
         .loop => return try self.evalLoop(tree, node, env),
         .while_loop => return try self.evalWhile(tree, node, env),
         .for_loop => return try self.evalForLoop(tree, node, env),

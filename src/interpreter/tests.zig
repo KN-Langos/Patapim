@@ -72,6 +72,20 @@ const test_cases = [_]TestCase{
 
     // Loops.
     .{ .src = "brr i = 0; while (i < 10) { i += 1; }", .expect = &.{.{ "i", "10" }} },
+    // switch: the first matching case runs, with no fallthrough; `else` if nothing matches.
+    .{ .src = "brr r = 0; switch (2) { 1 => r = 10, 2, 3 => r = 20, 2 => r = 30, else => r = 40, }", .expect = &.{.{ "r", "20" }} },
+    .{ .src = "brr r = 0; switch (9) { 1 => r = 10, else => { r = 40; } }", .expect = &.{.{ "r", "40" }} },
+    .{ .src = "brr r = 0; switch (9) { 1 => r = 10 }", .expect = &.{.{ "r", "0" }} },
+    .{ .src = "brr r = 0; switch (1) { }", .expect = &.{.{ "r", "0" }} },
+    // Strings, enums, null, Integer == Float; a value of another type just doesn't match.
+    .{ .src = "enum C { A, B, } fn f(x) { switch (x) { 1, \"1\" => { return \"one\"; } C.B => { return \"b\"; } null => { return \"null\"; } 2.0 => { return \"two\"; } } return \"none\"; } brr a = f(\"1\"); brr b = f(C.B); brr c = f(null); brr d = f(2); brr e = f(C.A); brr g = f(true);", .expect = &.{ .{ "a", "one" }, .{ "b", "b" }, .{ "c", "null" }, .{ "d", "two" }, .{ "e", "none" }, .{ "g", "none" } } },
+    // The subject is evaluated once; case values only until a match.
+    .{ .src = "brr n = 0; fn next() { n += 1; return n; } brr r = 0; switch (next()) { next() => r = 1, 1 => r = 2, next() => r = 3, }", .expect = &.{ .{ "r", "2" }, .{ "n", "2" } } },
+    // Case blocks have their own scope; `break` and `continue` apply to the enclosing loop.
+    .{ .src = "brr i = 0; brr s = 0; while (i < 10) { i += 1; switch (i) { 2 => { continue; } 5 => { break; } else => { brr t = i; s += t; } } }", .expect = &.{ .{ "i", "5" }, .{ "s", "8" } } },
+    .{ .src = "fn f(x) { switch (x) { 1 => { return \"one\"; } } return \"other\"; } brr r = f(1);", .expect = &.{.{ "r", "one" }} },
+    // Values of the same type that `==` can't compare are an error.
+    .{ .src = "switch ([1]) { [1] => println(1), }", .diagnostic = .invalid_binary_operands },
     // do-while: the body runs before the first check; `continue` goes to the check, `break` ends the loop.
     .{ .src = "brr i = 10; do { i += 1; } while (i < 5);", .expect = &.{.{ "i", "11" }} },
     .{ .src = "brr i = 0; do { i += 1; } while (i < 5);", .expect = &.{.{ "i", "5" }} },

@@ -71,6 +71,7 @@ pub const KEYWORD_MAP: std.StaticStringMap(TokenType) = .initComptime(.{
     .{ "loop", .KW_LOOP },
     .{ "while", .KW_WHILE },
     .{ "do", .KW_DO },
+    .{ "switch", .KW_SWITCH },
     .{ "for", .KW_FOR },
     .{ "break", .KW_BREAK },
     .{ "continue", .KW_CONTINUE },
@@ -149,6 +150,7 @@ pub const TokenType = enum {
     RANGE, // '..'
     SPREAD, // '...'
     ARROW, // '->'
+    FAT_ARROW, // '=>'
     AT, // '@'
     HASH, // '#'
     QUESTION, // '?'
@@ -170,6 +172,7 @@ pub const TokenType = enum {
     KW_LOOP,
     KW_WHILE,
     KW_DO,
+    KW_SWITCH,
     KW_FOR,
     KW_BREAK,
     KW_CONTINUE,
@@ -353,6 +356,7 @@ fn lexOperators(self: *Self) TokenType {
         },
         '=' => switch (char2) {
             '=' => return .EQ_EQ,
+            '>' => return .FAT_ARROW,
             else => {
                 self.current -= 1;
                 return .ASSIGN;

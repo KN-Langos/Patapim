@@ -49,6 +49,8 @@ pub const NodeKind = union(enum) {
     constant: Const,
     loop: Loop,
     while_loop: WhileLoop,
+    switch_statement: Switch,
+    switch_case: SwitchCase,
     for_loop: ForLoop,
     struct_decl: StructDecl,
     enum_decl: EnumDecl,
@@ -190,6 +192,18 @@ pub const WhileLoop = struct {
     condition: NodeId,
     body: NodeId,
     do_while: bool = false, // The body runs once before the condition is first checked.
+};
+
+// Switch statement: `switch (subject) { 1, 2 => a(), else => { ... } }`.
+pub const Switch = struct {
+    subject: NodeId,
+    cases: []const NodeId, // `switch_case` nodes, in order. An `else` case is always last.
+};
+
+// One case of a switch: `values => body`.
+pub const SwitchCase = struct {
+    values: []const NodeId, // Empty for the `else` case.
+    body: NodeId, // A code block or an expression.
 };
 
 // For loop node. This is equivalent to the following code:
