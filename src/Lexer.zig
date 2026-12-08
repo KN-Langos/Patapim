@@ -58,6 +58,7 @@ pub const Token = struct {
 pub const KEYWORD_MAP: std.StaticStringMap(TokenType) = .initComptime(.{
     .{ "import", .KW_IMPORT },
     .{ "as", .KW_AS },
+    .{ "pub", .KW_PUB },
     .{ "struct", .KW_STRUCT },
     .{ "enum", .KW_ENUM },
     .{ "true", .KW_TRUE },
@@ -156,6 +157,7 @@ pub const TokenType = enum {
     // Keywords:
     KW_IMPORT,
     KW_AS,
+    KW_PUB,
     KW_STRUCT,
     KW_ENUM,
     KW_TRUE,

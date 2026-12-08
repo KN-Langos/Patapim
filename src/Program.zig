@@ -25,7 +25,7 @@ pub const Module = struct {
     root: usize = undefined, // Set once the file is parsed.
     metadata: ?Metadata = null, // Set once the file is analyzed.
     diagnostic_arena: std.heap.ArenaAllocator, // Analysis diagnostics.
-    // Names of this file's own top-level definitions: what other files import from it.
+    // Names of this file's own `pub` top-level definitions: what other files import from it.
     // Names it imported itself are not included, so they aren't passed on.
     exports: []const []const u8 = &.{},
     // Files imported by this one, by the ID of their `import` node.
@@ -50,6 +50,8 @@ diagnostics: std.ArrayListUnmanaged(reportz.reports.Diagnostic) = .empty,
 source_cache: reportz.cache.SourceCache,
 // The chain of files being loaded, each importing the next. Used to find import cycles.
 loading: std.ArrayListUnmanaged(*Module) = .empty,
+// Folders searched for imports, in order, after the importing file's folder. Not owned.
+library_paths: []const []const u8 = &.{},
 
 const Self = @This();
 
@@ -186,33 +188,53 @@ fn loadImports(self: *Self, module: *Module) anyerror!void {
         const statement = tree.getNodeUnsafe(statement_id);
         if (statement.kind != .import) continue;
         const source_node = tree.getNodeUnsafe(statement.kind.import.source);
-        const import_path = source_node.kind.string_literal;
+        const imported = try self.findImport(module, source_node.kind.string_literal, source_node.span);
+        try module.imports.put(self.allocator, statement_id, imported);
+    }
+}
 
-        const path = if (std.fs.path.dirname(module.path)) |dir|
-            try std.fs.path.join(self.allocator, &.{ dir, import_path })
-        else
-            try self.allocator.dupe(u8, import_path);
+// Finds and loads the file `import_path` imported by `module`: relative to `module`'s folder,
+// then in each of `library_paths`. The first folder containing the file wins.
+fn findImport(self: *Self, module: *Module, import_path: []const u8, span: common.Span) anyerror!*Module {
+    const arena = module.diagnostic_arena.allocator();
+    var folders = std.ArrayList([]const u8).init(arena);
+    if (!std.fs.path.isAbsolute(import_path)) {
+        try folders.append(std.fs.path.dirname(module.path) orelse "");
+        try folders.appendSlice(self.library_paths);
+    } else try folders.append("");
+
+    for (folders.items) |folder| {
+        const path = try std.fs.path.join(self.allocator, &.{ folder, import_path });
         defer self.allocator.free(path);
         const key = try std.fs.path.resolve(self.allocator, &.{path});
         defer self.allocator.free(key);
 
-        const imported = if (self.findModule(key)) |existing| imported: {
+        if (self.findModule(key)) |existing| {
             // A file that is still loading imports this one: a cycle.
             for (self.loading.items, 0..) |loading, i| {
                 if (loading != existing) continue;
-                var chain = std.ArrayList(u8).init(module.diagnostic_arena.allocator());
+                var chain = std.ArrayList(u8).init(arena);
                 for (self.loading.items[i..]) |link| try chain.writer().print("{s} -> ", .{link.path});
                 try chain.appendSlice(existing.path);
-                return self.report(module, .import_cycle, source_node.span, .{chain.items});
+                return self.report(module, .import_cycle, span, .{chain.items});
             }
-            break :imported existing;
-        } else imported: {
-            const source = std.fs.cwd().readFileAlloc(self.allocator, path, std.math.maxInt(usize)) catch |err|
-                return self.report(module, .import_failed, source_node.span, .{ import_path, @errorName(err) });
-            break :imported try self.addModule(path, source);
+            return existing;
+        }
+
+        const source = std.fs.cwd().readFileAlloc(self.allocator, path, std.math.maxInt(usize)) catch |err| switch (err) {
+            error.FileNotFound => continue, // Try the next folder.
+            else => return self.report(module, .import_failed, span, .{ import_path, @errorName(err) }),
         };
-        try module.imports.put(self.allocator, statement_id, imported);
+        return self.addModule(path, source);
     }
+
+    var searched = std.ArrayList(u8).init(arena);
+    try searched.appendSlice("file not found, searched in ");
+    for (folders.items, 0..) |folder, i| {
+        if (i != 0) try searched.appendSlice(", ");
+        try searched.appendSlice(if (folder.len == 0) "." else folder);
+    }
+    return self.report(module, .import_failed, span, .{ import_path, searched.items });
 }
 
 fn report(self: *Self, module: *Module, comptime diagnostic: diagnostics_registry.Analysis, span: common.Span, args: anytype) (error{ ImportCycle, ImportFailed } || std.mem.Allocator.Error) {
@@ -226,10 +248,10 @@ fn topLevelStatements(tree: *const ast.Tree, root: usize) []const usize {
     return tree.getNodeUnsafe(body).kind.code_block;
 }
 
-// Names of the top-level definitions of a file.
+// Names of the `pub` top-level definitions of a file.
 fn exportedNames(tree: *ast.Tree, root: usize) ![]const []const u8 {
     var names = std.ArrayList([]const u8).init(tree.allocator());
-    for (topLevelStatements(tree, root)) |statement_id| {
+    for (tree.getNodeUnsafe(root).kind.module.public) |statement_id| {
         const name_id = switch (tree.getNodeUnsafe(statement_id).kind) {
             .variable => |variable| variable.name,
             .constant => |constant| constant.name,
