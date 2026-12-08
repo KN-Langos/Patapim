@@ -48,6 +48,17 @@ const test_cases = [_]TestCase{
     .{ .src = "brr a = 1 < 2 and 2 >= 2; brr b = !(1 == 1) or false; brr c = 1 != 2 && 3 <= 2;", .expect = &.{ .{ "a", "true" }, .{ "b", "false" }, .{ "c", "false" } } },
     .{ .src = "brr a = 1; a += 4; a *= 3; a -= 1; a /= 2; a %= 4;", .expect = &.{.{ "a", "3" }} },
     .{ .src = "brr s = \"ab\" + \"cd\" + 1; brr eq = \"x\" == \"x\"; brr ne = \"x\" != \"y\";", .expect = &.{ .{ "s", "abcd1" }, .{ "eq", "true" }, .{ "ne", "true" } } },
+    // Remainder keeps the dividend's sign; floats are truncated for bitwise operators.
+    .{ .src = "brr a = -7 % 2; brr b = 7 % -2; brr c = 7.5 % 2; brr d = 6.9 & 3; brr e = ~2.5; brr f = 4 ^ 1.5;", .expect = &.{ .{ "a", "-1" }, .{ "b", "1" }, .{ "c", "1.5" }, .{ "d", "2" }, .{ "e", "-3" }, .{ "f", "5" } } },
+    // Integers and floats compare by value.
+    .{ .src = "brr a = 1 < 1.5; brr b = 2.5 >= 2; brr c = 1 == 1.0; brr d = 2 != 2.0; brr e = 3 > 2.5; brr f = 2.0 <= 2;", .expect = &.{ .{ "a", "true" }, .{ "b", "true" }, .{ "c", "true" }, .{ "d", "false" }, .{ "e", "true" }, .{ "f", "true" } } },
+    .{ .src = "brr a = true == true; brr b = true != false; brr s = \"x\" + 1.5;", .expect = &.{ .{ "a", "true" }, .{ "b", "true" }, .{ "s", "x1.5" } } },
+    // Values of different types can't be compared or combined.
+    .{ .src = "brr a = true == 1;", .diagnostic = .invalid_binary_operands },
+    .{ .src = "brr a = 1 == \"1\";", .diagnostic = .invalid_binary_operands },
+    .{ .src = "brr a = 1 + \"x\";", .diagnostic = .invalid_binary_operands },
+    .{ .src = "brr a = true && 1;", .diagnostic = .invalid_binary_operands },
+    .{ .src = "brr a = 1.5 << 1;", .diagnostic = .invalid_binary_operands },
 
     // Variables and scopes.
     .{ .src = "brr x = 1; if (true) { brr x = 2; }", .expect = &.{.{ "x", "1" }} },
@@ -109,7 +120,6 @@ const test_cases = [_]TestCase{
     .{ .src = "fn f() { return 1; brr x = undefinedName; } brr r = f(); brr after = 2;", .expect = &.{ .{ "r", "1" }, .{ "after", "2" } } },
     // Top-level `return` ends the program.
     .{ .src = "brr a = 1; return; a = 2;", .expect = &.{.{ "a", "1" }} },
-
 
     // Values outliving the scope that created them.
     // Arrays returned from a function (#98).
