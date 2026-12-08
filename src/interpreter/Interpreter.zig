@@ -931,13 +931,10 @@ pub fn evalUnaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *r
             };
             break :blk .{ .Integer = ~operand_int };
         },
-        .SUBTRACT => blk: {
-            const operand_int = switch (operand_value) {
-                .Integer => |i| i,
-                .Float => |f| @as(i64, @intFromFloat(f)),
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            break :blk .{ .Integer = -operand_int };
+        .SUBTRACT => switch (operand_value) {
+            .Integer => |i| .{ .Integer = -i },
+            .Float => |f| .{ .Float = -f },
+            else => return error.InvalidTypeForBinaryOperation,
         },
         // INCREMENT: This is a placeholder for increment operator.
         // DECREMENT: This is a placeholder for decrement operator.
