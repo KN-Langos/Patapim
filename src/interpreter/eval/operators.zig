@@ -38,6 +38,11 @@ fn applyBinaryOperator(self: *Self, node: ast.Node, left: runtime.RuntimeValue, 
         .EQ_EQ, .NOT_EQ => if (left == .Null or right == .Null) {
             // Any value can be compared with `null`; it is equal only to itself.
             return .{ .Boolean = (left == .Null and right == .Null) == (op == .EQ_EQ) };
+        } else if (left == .EnumVariant) {
+            if (right != .EnumVariant) return error.InvalidTypeForBinaryOperation;
+            // Variants of different enums are never equal.
+            const equal = left.EnumVariant.type == right.EnumVariant.type and left.EnumVariant.index == right.EnumVariant.index;
+            return .{ .Boolean = equal == (op == .EQ_EQ) };
         } else if (left == .Boolean or left == .String) {
             if (std.meta.activeTag(left) != std.meta.activeTag(right)) return error.InvalidTypeForBinaryOperation;
             const equal = if (left == .Boolean) left.Boolean == right.Boolean else std.mem.eql(u8, left.String, right.String);

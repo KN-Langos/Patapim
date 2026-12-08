@@ -51,7 +51,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
                 try func_env.define(param_name, arg, true);
             }
             if (fun.this) |this|
-                try func_env.define("this", .{ .Struct = this }, fun.this_mutable);
+                try func_env.define("this", this.value(), fun.this_mutable);
 
             // Loops of the caller don't enclose the function body.
             const caller_loop_depth = self.loop_depth;
@@ -108,6 +108,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
                     .IntrinsicFunction => .Function,
                     .Tuple => .Tuple,
                     .Struct => .Struct,
+                    .Enum, .EnumVariant => .Unknown,
                     .Null => .Unknown,
                 };
 

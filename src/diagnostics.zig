@@ -168,6 +168,7 @@ pub const Interpreter = enum(u16) {
     string_immutable = 31,
     slice_out_of_bounds = 32,
     missing_native_library = 33,
+    unknown_enum_variant = 34,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -187,7 +188,7 @@ pub const Interpreter = enum(u16) {
             .tuple_index_out_of_bounds => .{ .message = "Tuple index out of bounds: {d}.", .label = "Tuple index out of bounds.", .err = error.IndexOutOfBounds },
             .unknown_struct_field => .{ .message = "Field '{s}' does not exist in struct type '{s}'.", .label = "Field does not exist in struct type.", .err = error.RuntimeError },
             .native_argument_type_mismatch => .{ .message = "Native function parameter {d} expects type {s}, but got {s}.", .label = "Argument type mismatch.", .err = error.RuntimeError },
-            .unknown_field_or_method => .{ .message = "Field or method '{s}' does not exist in struct type '{s}'.", .label = "Field or method does not exist in struct type.", .err = error.RuntimeError },
+            .unknown_field_or_method => .{ .message = "Field or method '{s}' does not exist in type '{s}'.", .label = "Field or method does not exist.", .err = error.RuntimeError },
             .assign_to_immutable => .{ .message = "Cannot assign to immutable variable '{s}'.", .label = "Variable is immutable.", .err = error.CannotModifyImmutableVariable },
             .break_outside_loop => .{ .message = "'{s}' outside of a loop.", .label = "Not inside a loop.", .err = error.RuntimeError },
             .invalid_for_iterable => .{ .message = "For loop iterable must be an array or a string, found: {s}.", .label = "Invalid iterable type.", .err = error.RuntimeError },
@@ -205,6 +206,7 @@ pub const Interpreter = enum(u16) {
             .string_immutable => .{ .message = "Strings can't be changed. Build a new string instead.", .label = "Strings are immutable.", .err = error.RuntimeError },
             .slice_out_of_bounds => .{ .message = "Slice {d}..{d} is out of bounds for a string of length {d}.", .label = "Slice out of bounds.", .err = error.IndexOutOfBounds },
             .missing_native_library => .{ .message = "Native function '{s}' needs a library, e.g. `native \"lib.so\" fn {s}();`.", .label = "No library given.", .err = error.NativeFunctionLoadError },
+            .unknown_enum_variant => .{ .message = "Enum '{s}' has no variant '{s}'.", .label = "Unknown variant.", .err = error.RuntimeError },
         };
     }
 };

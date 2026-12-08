@@ -168,6 +168,19 @@ const test_cases = [_]TestCase{
     .{ .src = "native fn f();", .diagnostic = .missing_native_library },
     .{ .src = "native \"does-not-exist.so\" fn f();", .diagnostic = .native_function_load_failed },
 
+    // Enums (#131).
+    .{ .src = "enum Color { RED, GREEN, BLUE, } brr c = Color.GREEN; brr a = c == Color.GREEN; brr b = c != Color.RED; brr d = c == null; brr t = 0; if (c == Color.GREEN) { t = 1; }", .expect = &.{ .{ "c", "Color.GREEN" }, .{ "a", "true" }, .{ "b", "true" }, .{ "d", "false" }, .{ "t", "1" } } },
+    .{ .src = "enum Color { RED, GREEN } brr cs = [Color.RED, Color.GREEN]; struct P { c, } brr p = P { c: Color.RED }; brr a = p.c == cs[0]; println(cs, Color);", .expect = &.{.{ "a", "true" }}, .output = "[Color.RED,Color.GREEN] enum Color\n" },
+    // Methods get the variant as `this`.
+    .{ .src = "enum Dir { UP, DOWN, fn flip() { if (this == Dir.UP) { return Dir.DOWN; } return Dir.UP; } fn isUp() { return this == Dir.UP; } } brr d = Dir.UP.flip(); brr e = d.flip().isUp();", .expect = &.{ .{ "d", "Dir.DOWN" }, .{ "e", "true" } } },
+    // Variants of different enums are never equal.
+    .{ .src = "enum A { X, } enum B { X, } brr e = A.X == B.X;", .expect = &.{.{ "e", "false" }} },
+    // Enums work outside the scope where they are declared.
+    .{ .src = "fn mk() { enum E { ONE, TWO, fn next() { return E.TWO; } } return E.ONE; } brr n = mk().next();", .expect = &.{.{ "n", "E.TWO" }} },
+    .{ .src = "enum Color { RED, } brr c = Color.PINK;", .diagnostic = .unknown_enum_variant },
+    .{ .src = "enum Color { RED, } brr c = Color.RED.nope();", .diagnostic = .unknown_field_or_method },
+    .{ .src = "enum Color { RED, } brr c = Color.RED == 1;", .diagnostic = .invalid_binary_operands },
+
     // Tuples.
     .{ .src = "brr t = (1, \"two\", 3); brr x = t.1;", .expect = &.{ .{ "t", "(1, two, 3)" }, .{ "x", "two" } } },
 
