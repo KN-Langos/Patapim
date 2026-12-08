@@ -91,8 +91,8 @@ pub fn Visitee(
                     },
                     else => @compileError("Only single pointers and slices are supported in walkField visitor."),
                 },
-                .@"enum" => {}, // Some nodes like operators may have enum fields.
-                else => @compileError("All node variants should only have NodeIDs, optionals or slices."),
+                .@"enum", .bool => {}, // Flags, like operators or `WhileLoop.do_while`, are not child nodes.
+                else => @compileError("All node variants should only have NodeIDs, optionals, slices, enums or bools."),
             }
         }
 

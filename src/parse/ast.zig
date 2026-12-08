@@ -185,10 +185,11 @@ pub const Loop = struct {
 };
 
 // While loop node. This is equivalent to the following code:
-// `while(condition) { ... }`
+// `while(condition) { ... }`, or `do { ... } while(condition);` if `do_while` is set.
 pub const WhileLoop = struct {
     condition: NodeId,
     body: NodeId,
+    do_while: bool = false, // The body runs once before the condition is first checked.
 };
 
 // For loop node. This is equivalent to the following code:

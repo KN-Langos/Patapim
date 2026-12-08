@@ -47,6 +47,23 @@ while (i < 5) {
 }
 ```
 
+### Do-While Loop
+```
+do {
+    // Code executes once, then again while condition is truthy
+} while (condition);
+```
+
+The body always runs at least once; the condition is checked after each iteration. `continue` jumps to the condition check, and the `;` at the end is required.
+
+```
+brr n = 10;
+do {
+    println(n);   // printed once, although n < 5 is false
+    n += 1;
+} while (n < 5);
+```
+
 ## 3. For Loop (Collections)
 ```
 for (element in collection) {
