@@ -4,6 +4,7 @@ const std = @import("std");
 
 const ast = @import("../../parse/ast.zig");
 const Self = @import("../Interpreter.zig");
+const functions_eval = @import("functions.zig");
 const intrinsics = @import("../intrinsics.zig");
 const runtime = @import("../runtime.zig");
 
@@ -34,23 +35,7 @@ pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node,
         };
 
         const func_name = try self.getIdentifierName(tree, decl_node.name);
-
-        const param_names = try self.mem_alloc_arena.allocator().alloc([]const u8, decl_node.parameters.len);
-        for (decl_node.parameters, 0..) |param, i| {
-            const param_node = tree.getNode(param).?;
-            const name = try self.getIdentifierName(tree, param_node.kind.parameter.name);
-            param_names[i] = name;
-        }
-
-        // Create a new function value.
-        const function_value = runtime.FunctionValue{
-            .parameters = param_names,
-            .body_id = decl_node.body,
-            .environment = struct_env,
-            .tree = self.tree,
-        };
-
-        try functions.put(func_name, function_value);
+        try functions.put(func_name, try functions_eval.makeFunctionValue(self, tree, decl_node, struct_env));
     }
 
     // Struct values point to their type, so it must not move.
@@ -88,18 +73,7 @@ pub fn evalEnumDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node, e
             else => return self.report(.unsupported_node, decl.span, .{@tagName(decl.kind)}),
         };
 
-        const param_names = try alloc.alloc([]const u8, function_def.parameters.len);
-        for (function_def.parameters, 0..) |param, i| {
-            const param_node = try self.getNode(tree, param, decl.span);
-            param_names[i] = try self.getIdentifierName(tree, param_node.kind.parameter.name);
-        }
-
-        try methods.put(try self.getIdentifierName(tree, function_def.name), .{
-            .parameters = param_names,
-            .body_id = function_def.body,
-            .environment = enum_env,
-            .tree = self.tree,
-        });
+        try methods.put(try self.getIdentifierName(tree, function_def.name), try functions_eval.makeFunctionValue(self, tree, function_def, enum_env));
     }
 
     const enum_type = try alloc.create(runtime.EnumType);

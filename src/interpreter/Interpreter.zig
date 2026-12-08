@@ -211,7 +211,6 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         },
         .code_block => |code_block| {
             // Evaluate the code block, which is a sequence of statements.
-            var result: runtime.RuntimeValue = .Null;
             var block_env = env;
 
             var heap_env: ?*runtime.Environment = null;
@@ -224,7 +223,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
             defer if (heap_env) |e| self.releaseEnv(e);
 
             for (code_block) |stmt_id| {
-                result = try self.evalNode(tree, stmt_id, block_env);
+                _ = try self.evalNode(tree, stmt_id, block_env);
             }
             return runtime.RuntimeValue.Null;
         },

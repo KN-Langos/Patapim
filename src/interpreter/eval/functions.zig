@@ -6,27 +6,29 @@ const ast = @import("../../parse/ast.zig");
 const Self = @import("../Interpreter.zig");
 const runtime = @import("../runtime.zig");
 
+// A function value for `function_def`, run in `env` when called. The caller keeps `env` alive.
+pub fn makeFunctionValue(self: *Self, tree: *const ast.Tree, function_def: ast.FunctionDef, env: *runtime.Environment) Self.Error!runtime.FunctionValue {
+    const param_names = try self.mem_alloc_arena.allocator().alloc([]const u8, function_def.parameters.len);
+    for (function_def.parameters, param_names) |param, *name| {
+        name.* = try self.getIdentifierName(tree, tree.getNodeUnsafe(param).kind.parameter.name);
+    }
+    return .{
+        .parameters = param_names,
+        .body_id = function_def.body,
+        .environment = env,
+        .tree = self.tree,
+    };
+}
+
 // Evaluates a function definition and defines the function in `env`.
 pub fn evalFunctionDefinition(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const function_def = node.kind.function_def;
     // Evaluate the function definition.
     const func_name = try self.getIdentifierName(tree, function_def.name);
 
-    const param_names = try self.mem_alloc_arena.allocator().alloc([]const u8, function_def.parameters.len);
-    for (function_def.parameters, 0..) |param, i| {
-        const param_node = tree.getNode(param).?;
-        const name = try self.getIdentifierName(tree, param_node.kind.parameter.name);
-        param_names[i] = name;
-    }
-
-    // Create a new function value. It keeps its defining scope alive.
+    // The function keeps its defining scope alive.
     try self.markCaptured(env);
-    const function_value = runtime.FunctionValue{
-        .parameters = param_names,
-        .body_id = function_def.body,
-        .environment = env,
-        .tree = self.tree,
-    };
+    const function_value = try makeFunctionValue(self, tree, function_def, env);
 
     // Define the function in the environment.
     try env.define(func_name, .{ .Function = function_value }, true);
