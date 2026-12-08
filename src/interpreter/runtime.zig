@@ -40,19 +40,33 @@ pub const RuntimeValue = union(ValueType) {
     // This is useful for debugging or displaying values.
     // It allocates memory for the string representation, so it should be used with care.
     pub fn toString(self: RuntimeValue, allocator: std.mem.Allocator) ![]u8 {
+        var printing = std.ArrayList(*const std.ArrayList(RuntimeValue)).init(allocator);
+        defer printing.deinit();
+        return self.toStringIn(allocator, &printing);
+    }
+
+    // `printing` holds the arrays being printed, so an array that contains itself
+    // (arrays are references) prints as `[...]` instead of recursing forever.
+    fn toStringIn(self: RuntimeValue, allocator: std.mem.Allocator, printing: *std.ArrayList(*const std.ArrayList(RuntimeValue))) ![]u8 {
         return switch (self) {
             .Integer => |i| std.fmt.allocPrint(allocator, "{}", .{i}),
             .Float => |f| std.fmt.allocPrint(allocator, "{d}", .{f}),
             .Boolean => |b| std.fmt.allocPrint(allocator, "{}", .{b}),
             .String => |s| allocator.dupe(u8, s),
             .Array => |array| {
+                for (printing.items) |outer| {
+                    if (outer == array) return allocator.dupe(u8, "[...]");
+                }
+                try printing.append(array);
+                defer _ = printing.pop();
+
                 var string = std.ArrayList(u8).init(allocator);
                 defer string.deinit();
 
                 try string.append('[');
 
                 for (array.items, 0..) |element, index| {
-                    const element_string = try toString(element, allocator);
+                    const element_string = try element.toStringIn(allocator, printing);
                     defer allocator.free(element_string);
 
                     if (index != 0) try string.append(',');
@@ -67,7 +81,7 @@ pub const RuntimeValue = union(ValueType) {
 
                 try string.append('(');
                 for (tuple, 0..) |el, i| {
-                    const s = try el.toString(allocator);
+                    const s = try el.toStringIn(allocator, printing);
                     defer allocator.free(s);
 
                     try string.appendSlice(s);
@@ -100,7 +114,7 @@ pub const RuntimeValue = union(ValueType) {
 
                     try string.writer().print("{s}: ", .{field.key_ptr.*});
 
-                    const value_string = try field.value_ptr.toString(allocator);
+                    const value_string = try field.value_ptr.toStringIn(allocator, printing);
                     defer allocator.free(value_string);
                     try string.appendSlice(value_string);
                 }

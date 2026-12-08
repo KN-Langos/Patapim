@@ -65,6 +65,10 @@ return_value: runtime.RuntimeValue = .Null,
 // Number of loops enclosing the code being evaluated in the current function.
 // Used to reject `break` and `continue` outside of a loop.
 loop_depth: usize = 0,
+// Number of Patapim function calls in progress, and its limit. Each call uses the native stack,
+// so the limit must fit in the executable's stack size (see `build.zig`).
+call_depth: usize = 0,
+max_call_depth: usize = 2000,
 // Where `print` and `println` write. Null means stdout.
 output: ?std.io.AnyWriter = null,
 // The loaded files, needed to run imports. Null if the program has no imports.
@@ -260,7 +264,7 @@ pub fn evalNode(self: *Self, node_id: usize, env: *runtime.Environment) Self.Err
 
             const name = try self.getIdentifierName(variable.name);
 
-            try env.define(name, value, true);
+            try self.define(env, name, value, true, self.tree.getNodeUnsafe(variable.name).span);
             return value;
         },
         .constant => |constant| {
@@ -269,7 +273,7 @@ pub fn evalNode(self: *Self, node_id: usize, env: *runtime.Environment) Self.Err
 
             const name = try self.getIdentifierName(constant.name);
 
-            try env.define(name, value, false);
+            try self.define(env, name, value, false, self.tree.getNodeUnsafe(constant.name).span);
             return value;
         },
         .function_def => self.evalFunctionDefinition(node, env),
@@ -367,7 +371,19 @@ pub fn assign(self: *Self, target_id: usize, value: runtime.RuntimeValue, span: 
         else => return self.report(.invalid_assignment_target, name_node.span, .{@tagName(name_node.kind)}),
     };
 
-    try env.set(name, value);
+    env.set(name, value) catch |err| switch (err) {
+        error.CannotModifyImmutableVariable => return self.report(.assign_to_immutable, span, .{name}),
+        error.UndeclaredVariable => return self.report(.identifier_not_found, span, .{name}),
+        else => return err,
+    };
+}
+
+// Defines `name` in `env`. Declaring a name twice in the same scope is reported at `span`.
+pub fn define(self: *Self, env: *runtime.Environment, name: []const u8, value: runtime.RuntimeValue, is_mutable: bool, span: common.Span) Self.Error!void {
+    env.define(name, value, is_mutable) catch |err| switch (err) {
+        error.VariableAlreadyDeclared => return self.report(.already_declared, span, .{name}),
+        else => return err,
+    };
 }
 
 // Structs are values: anything that stores a value (a variable, argument, field,
