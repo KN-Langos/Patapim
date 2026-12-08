@@ -43,6 +43,10 @@ fn runFile(cx: zli.CommandContext) !void {
     // Read, parse and analyze the file.
     var program: patapim.Program = .init(cx.allocator);
     defer program.deinit();
+
+    var library_paths_arena = std.heap.ArenaAllocator.init(cx.allocator);
+    defer library_paths_arena.deinit();
+    program.library_paths = try libraryPaths(library_paths_arena.allocator());
     const main = program.loadFile(source_path) catch |err| return reportErrors(
         err,
         cx.allocator,
@@ -73,6 +77,25 @@ fn runFile(cx: zli.CommandContext) !void {
 
     if (cx.flag("debug-interpreter", bool))
         try interpreter.printDebugInfo();
+}
+
+// Folders searched for imports after the importing file's folder:
+// each folder in `PATAPIM_PATH`, then `lib/` next to the Patapim executable.
+fn libraryPaths(allocator: std.mem.Allocator) ![]const []const u8 {
+    var paths = std.ArrayList([]const u8).init(allocator);
+
+    if (std.process.getEnvVarOwned(allocator, "PATAPIM_PATH")) |value| {
+        var folders = std.mem.tokenizeScalar(u8, value, std.fs.path.delimiter);
+        while (folders.next()) |folder| try paths.append(folder);
+    } else |err| switch (err) {
+        error.EnvironmentVariableNotFound => {},
+        else => return err,
+    }
+
+    const exe_dir = try std.fs.selfExeDirPathAlloc(allocator);
+    try paths.append(try std.fs.path.join(allocator, &.{ exe_dir, "lib" }));
+
+    return paths.toOwnedSlice();
 }
 
 fn reportErrors(

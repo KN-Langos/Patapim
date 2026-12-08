@@ -343,6 +343,7 @@ const ImportCase = struct {
     output: ?[]const u8 = null,
     code: ?[]const u8 = null, // Expected diagnostic code, from loading or running.
     file: ?[]const u8 = null, // File the diagnostic is in, if not `main.brr`.
+    library_paths: []const []const u8 = &.{}, // Library folders, relative to the test's folder.
 };
 
 const lib = "pub fn add(a, b) { return a + b; } pub const PI = 3; pub struct P { x, fn get() { return this.x; } } pub enum C { A, B, }";
@@ -369,6 +370,13 @@ const import_cases = [_]ImportCase{
     .{ .files = &.{.{ "main.brr", "fn f() { pub brr x = 1; }" }}, .code = diagnostics.code(diagnostics.Parser.misplaced_pub) },
     .{ .files = &.{.{ "main.brr", "pub println(1);" }}, .code = diagnostics.code(diagnostics.Parser.misplaced_pub) },
     .{ .files = &.{.{ "main.brr", "pub pub fn f() { }" }}, .code = diagnostics.code(diagnostics.Parser.misplaced_pub) },
+    // Library folders are searched after the importing file's folder, in order (#160).
+    .{ .files = &.{ .{ "libs/json.brr", "pub fn parse() { return 1; }" }, .{ "main.brr", "import \"json.brr\" as json; brr r = json.parse();" } }, .library_paths = &.{"libs"}, .expect = &.{.{ "r", "1" }} },
+    .{ .files = &.{ .{ "libs/u.brr", "pub fn v() { return 1; }" }, .{ "u.brr", "pub fn v() { return 2; }" }, .{ "main.brr", "import \"u.brr\"; brr r = v();" } }, .library_paths = &.{"libs"}, .expect = &.{.{ "r", "2" }} },
+    .{ .files = &.{ .{ "libs1/u.brr", "pub fn v() { return 1; }" }, .{ "libs2/u.brr", "pub fn v() { return 2; }" }, .{ "libs2/w.brr", "pub fn w() { return 3; }" }, .{ "main.brr", "import \"u.brr\"; import \"w.brr\"; brr r = v() + w();" } }, .library_paths = &.{ "libs1", "libs2" }, .expect = &.{.{ "r", "4" }} },
+    // A library's own imports are relative to the library.
+    .{ .files = &.{ .{ "libs/b.brr", "pub fn b() { return 5; }" }, .{ "libs/a.brr", "import \"b.brr\"; pub fn a() { return b(); }" }, .{ "main.brr", "import \"a.brr\"; brr r = a();" } }, .library_paths = &.{"libs"}, .expect = &.{.{ "r", "5" }} },
+    .{ .files = &.{ .{ "libs/x.brr", "" }, .{ "main.brr", "import \"nope.brr\";" } }, .library_paths = &.{"libs"}, .code = diagnostics.code(diagnostics.Analysis.import_failed) },
     // Errors.
     .{ .files = &.{ .{ "a.brr", "import \"main.brr\";" }, .{ "main.brr", "import \"a.brr\";" } }, .code = diagnostics.code(diagnostics.Analysis.import_cycle), .file = "a.brr" },
     .{ .files = &.{.{ "main.brr", "import \"main.brr\";" }}, .code = diagnostics.code(diagnostics.Analysis.import_cycle) },
@@ -394,6 +402,10 @@ fn runImportCase(case: ImportCase) !void {
 
     var program = Program.init(alloc);
     defer program.deinit();
+    var library_paths: [4][]const u8 = undefined;
+    defer for (library_paths[0..case.library_paths.len]) |path| alloc.free(path);
+    for (case.library_paths, 0..) |path, i| library_paths[i] = try tmp.dir.realpathAlloc(alloc, path);
+    program.library_paths = library_paths[0..case.library_paths.len];
     var interpreter: ?Interpreter = null;
     defer if (interpreter) |*i| i.deinit();
     var output = std.ArrayList(u8).init(alloc);
