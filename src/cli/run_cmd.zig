@@ -63,6 +63,7 @@ fn runFile(cx: zli.CommandContext) !void {
         err,
         cx.allocator,
         &reportz_cache,
+        source.len,
         parser.diagnostic_log.items,
     );
 
@@ -98,6 +99,7 @@ fn runFile(cx: zli.CommandContext) !void {
         err,
         cx.allocator,
         &reportz_cache,
+        source.len,
         name_resolution_pass.diagnostic_log.items,
     );
 
@@ -113,6 +115,7 @@ fn runFile(cx: zli.CommandContext) !void {
         err,
         cx.allocator,
         &reportz_cache,
+        source.len,
         interpreter.diagnostic_log.items,
     );
 
@@ -124,6 +127,7 @@ fn reportErrors(
     err: anyerror,
     allocator: std.mem.Allocator,
     cache: *reportz.cache.SourceCache,
+    source_len: usize,
     log: []const reportz.reports.Diagnostic,
 ) anyerror {
     var stderr_writer = std.io.getStdErr().writer().any();
@@ -133,8 +137,20 @@ fn reportErrors(
         .source_cache = cache,
     };
 
-    for (log) |*diag|
-        try renderer.render(diag);
+    for (log) |diag| {
+        // reportz can't point past the last byte of the source, which errors at the
+        // end of the file (e.g. an unterminated string) do. Clamp spans to the last byte.
+        const labels = try allocator.dupe(reportz.reports.Label, diag.labels);
+        defer allocator.free(labels);
+        for (labels) |*label| {
+            label.span.end = @min(label.span.end, source_len -| 1);
+            label.span.start = @min(label.span.start, label.span.end -| 1);
+        }
+
+        var clamped = diag;
+        clamped.labels = labels;
+        try renderer.render(&clamped);
+    }
 
     return err;
 }

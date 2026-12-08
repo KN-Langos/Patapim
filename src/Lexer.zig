@@ -6,6 +6,7 @@ const std = @import("std");
 const reportz = @import("reportz");
 
 const common = @import("common.zig");
+const diagnostics = @import("diagnostics.zig");
 
 // Start index of the current token.
 // This is used for generation of proper spans.
@@ -22,6 +23,8 @@ source: []const u8,
 // Error that this lexer produced.
 // Lexer should only produce one error before failing the compilation
 diagnostic: ?reportz.reports.Diagnostic = null,
+// Storage for the label of `diagnostic`, so it lives as long as the lexer.
+diagnostic_label: reportz.reports.Label = undefined,
 
 const Self = @This();
 const LOG = std.log.scoped(.lexer);
@@ -191,28 +194,28 @@ pub const TokenType = enum {
     EOF, // End of file.
 };
 
-// Internal method for reporting error diagnostics.
+// Reports a diagnostic from `src/diagnostics.zig` for the token being scanned.
 // This should be called in place of `error.*` whenever returning any errors.
-// Please examine the code below to get more details on usage before implementing new features.
-fn reportError(self: *Self, code: []const u8, message: []const u8, error_type: Self.Error) Self.Error {
+// Lexer messages take no arguments, so nothing is allocated.
+fn report(self: *Self, comptime diagnostic: diagnostics.Lexer) Self.Error {
     // This tells the compiler this function is unlikely to be called.
     @branchHint(.cold);
 
+    const info = comptime diagnostic.info();
+    self.diagnostic_label = .{
+        .color = diagnostics.Lexer.color,
+        .message = info.label,
+        .span = .{ .start = self.start, .end = self.current },
+    };
     self.diagnostic = reportz.reports.Diagnostic{
         .source_id = self.source_id,
         .severity = .@"error",
-        .code = code,
-        .message = message,
-        .labels = &.{
-            reportz.reports.Label{
-                .color = .{ .basic = .magenta },
-                .message = "During scanning of this token.",
-                .span = .{ .start = self.start, .end = self.current },
-            },
-        },
+        .code = comptime diagnostics.code(diagnostic),
+        .message = info.message,
+        .labels = (&self.diagnostic_label)[0..1],
     };
 
-    return error_type;
+    return @errorCast(info.err);
 }
 
 // Check whether lexer has reached the end of source being scanned.
@@ -462,17 +465,17 @@ fn lexNumber(self: *Self, literal_value: *LiteralValue) !TokenType {
         switch (next_char) {
             'b', 'B' => {
                 base = 2; // Binary.
-                if (self.isAtEnd()) return self.reportError("L06", "Invalid number literal. Expected binary number after '0b'.", error.InvalidNumberLiteral);
+                if (self.isAtEnd()) return self.report(.missing_binary_digits);
                 char = self.source[self.current];
             },
             'o', 'O' => {
                 base = 8; // Octal.
-                if (self.isAtEnd()) return self.reportError("L07", "Invalid number literal. Expected octal number after '0o'.", error.InvalidNumberLiteral);
+                if (self.isAtEnd()) return self.report(.missing_octal_digits);
                 char = self.source[self.current];
             },
             'x', 'X' => {
                 base = 16; // Hexadecimal.
-                if (self.isAtEnd()) return self.reportError("L08", "Invalid number literal. Expected hexadecimal number after '0x'.", error.InvalidNumberLiteral);
+                if (self.isAtEnd()) return self.report(.missing_hex_digits);
                 char = self.source[self.current];
             },
             else => {
@@ -489,7 +492,7 @@ fn lexNumber(self: *Self, literal_value: *LiteralValue) !TokenType {
         } else if (char == '_') {
             if (!(std.ascii.isDigit(self.source[self.current - 1]) and !self.isAtEnd() and std.ascii.isDigit(self.source[self.current + 1]))) {
                 // If '_' is not between digits, this is not a valid number.
-                return self.reportError("L11", "Underscore in numeric literal must be between digits.", error.InvalidNumberLiteral);
+                return self.report(.misplaced_underscore);
             }
 
             last_char_is_digit = false;
@@ -503,13 +506,13 @@ fn lexNumber(self: *Self, literal_value: *LiteralValue) !TokenType {
             }
 
             // If we already have a dot, this is not a valid number.
-            if (is_float) return self.reportError("L02", "Floating number has multiple dots.", error.InvalidNumberLiteral);
+            if (is_float) return self.report(.multiple_dots_in_float);
 
             // If we have a dot after 'e' or 'E', this is not a valid number.
-            if (is_scientific) return self.reportError("L9", "Floating point numbers in scientific notation are not supported.", error.InvalidNumberLiteral);
+            if (is_scientific) return self.report(.scientific_notation_unsupported);
 
             // If we have a dot, it must be in decimal numbers.
-            if (base != 10) return self.reportError("L10", "Floating point numbers are only supported in decimal base.", error.InvalidNumberLiteral);
+            if (base != 10) return self.report(.float_in_non_decimal_base);
 
             clean_buffer[clean_len] = char;
             clean_len += 1;
@@ -546,7 +549,7 @@ fn lexNumber(self: *Self, literal_value: *LiteralValue) !TokenType {
     }
 
     // If last character is not a digit, this is not a valid number.
-    if (!last_char_is_digit) return self.reportError("L03", "Last character in numeric literal must be a digit.", error.InvalidNumberLiteral);
+    if (!last_char_is_digit) return self.report(.number_must_end_with_digit);
 
     const cleaned_str = clean_buffer[0..clean_len];
     self.current -= 1; // ".next()" function advances current, so we roll back one.
@@ -556,7 +559,7 @@ fn lexNumber(self: *Self, literal_value: *LiteralValue) !TokenType {
         // If it fails, it means that the number is not valid.
         const parsed_float = std.fmt.parseFloat(f64, cleaned_str) catch |err| {
             LOG.err("Error while calling parseFloat(...). This should not occur! Error message: {any}", .{err});
-            return self.reportError("L04", "Invalid number literal. If you see this please open an issue on github.", error.InvalidNumberLiteral);
+            return self.report(.invalid_float_literal);
         };
 
         // Return float token type and modify literal value.
@@ -568,7 +571,7 @@ fn lexNumber(self: *Self, literal_value: *LiteralValue) !TokenType {
     // If it fails, it means that the number is not valid.
     const parsed_int = std.fmt.parseInt(u64, cleaned_str, base) catch |err| {
         LOG.err("Error while calling parseInt(...). This should not occur! Error message: {any}", .{err});
-        return self.reportError("L05", "Invalid number literal. If you see this please open an issue on github.", error.InvalidNumberLiteral);
+        return self.report(.invalid_integer_literal);
     };
 
     // Return integer token type and modify literal value.
@@ -593,7 +596,7 @@ fn isValidDigitForBase(c: u8, base: u8) bool {
 fn lexCharacter(self: *Self, literal_value: *LiteralValue) Self.Error!TokenType {
     self.current += 1; // This is only called after `'` is detected.
     if (self.isAtEnd())
-        return self.reportError("L10", "Unexpected EOF in character literal.", error.InvalidCharacterLiteral);
+        return self.report(.eof_in_character_literal);
     const char = self.source[self.current];
     const char_literal = if (char == '\\')
         try self.unescapeSequence()
@@ -602,9 +605,9 @@ fn lexCharacter(self: *Self, literal_value: *LiteralValue) Self.Error!TokenType 
     literal_value.* = .{ .char = char_literal };
     self.current += 1;
     if (self.isAtEnd())
-        return self.reportError("L10", "Unexpected EOF in character literal.", error.InvalidCharacterLiteral);
+        return self.report(.eof_in_character_literal);
     if (self.source[self.current] != '\'')
-        return self.reportError("L12", "Unexpected EOF in character literal.", error.UnterminatedCharacterLiteral);
+        return self.report(.unterminated_character_literal);
     return TokenType.CHAR_LITERAL;
 }
 
@@ -612,7 +615,7 @@ fn lexCharacter(self: *Self, literal_value: *LiteralValue) Self.Error!TokenType 
 fn lexString(self: *Self, allocator: std.mem.Allocator, literal_value: *LiteralValue) Self.Error!TokenType {
     self.current += 1; // This is only called after `"` is detected.
     if (self.isAtEnd())
-        return self.reportError("L13", "Unterminated string literal", error.UnterminatedStringLiteral);
+        return self.report(.unterminated_string_literal);
 
     var string_value = std.ArrayList(u8).init(allocator);
     // This function may fail early, in such case we should deinit to avoid leaks.
@@ -626,7 +629,7 @@ fn lexString(self: *Self, allocator: std.mem.Allocator, literal_value: *LiteralV
             char);
         self.current += 1;
         if (self.isAtEnd()) {
-            return self.reportError("L13", "Unterminated string literal", error.UnterminatedStringLiteral);
+            return self.report(.unterminated_string_literal);
         }
         char = self.source[self.current];
     }
@@ -640,7 +643,7 @@ fn unescapeSequence(self: *Self) !u8 {
         @panic("unescapeSequence method should never be called before checking '\\' character.");
     self.current += 1;
     if (self.isAtEnd())
-        return self.reportError("L11", "Unexpected EOF in escape sequence.", error.InvalidEscapeSequence);
+        return self.report(.eof_in_escape_sequence);
     const char = self.source[self.current];
     return blk: switch (char) {
         'n' => '\n',
@@ -654,7 +657,7 @@ fn unescapeSequence(self: *Self) !u8 {
             // TODO: Parse this while properly checking validity of hex number.
             break :blk '#'; // I needed to put something here.
         },
-        else => return self.reportError("L12", "Unknown escape sequence.", error.InvalidEscapeSequence),
+        else => return self.report(.unknown_escape_sequence),
     };
 }
 
@@ -692,7 +695,7 @@ fn skipComment(self: *Self) !bool {
                     else
                         null;
                 } else {
-                    return self.reportError("L01", "Unterminated multiline comment.", error.UnterminatedMultilineComment);
+                    return self.report(.unterminated_multiline_comment);
                 }
             }
             self.current += 2; // Skip '*/'

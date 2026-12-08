@@ -1,11 +1,12 @@
 //! Interpreter regression tests.
 //! Each case runs a snippet and checks globals by their `toString()` output,
-//! or checks the returned error (and diagnostic code, if any),
+//! or checks the reported diagnostic (or returned error),
 //! or checks what the program printed.
 //! When fixing an interpreter bug, add a case for it here.
 
 const std = @import("std");
 
+const diagnostics = @import("../diagnostics.zig");
 const Interpreter = @import("Interpreter.zig");
 const Lexer = @import("../Lexer.zig");
 const Parser = @import("../parse/Parser.zig");
@@ -13,8 +14,10 @@ const Parser = @import("../parse/Parser.zig");
 const TestCase = struct {
     src: []const u8,
     expect: []const [2][]const u8 = &.{}, // { global name, expected toString() }
+    // Expected diagnostic. Its error is the expected error.
+    diagnostic: ?diagnostics.Interpreter = null,
+    // Expected error, for errors that don't report a diagnostic (yet).
     err: ?Interpreter.Error = null,
-    code: ?[]const u8 = null, // Expected diagnostic code when `err` is set.
     output: ?[]const u8 = null, // Expected output of `print` / `println`.
 };
 
@@ -50,7 +53,7 @@ const test_cases = [_]TestCase{
     .{ .src = "brr x = 1; if (true) { brr x = 2; }", .expect = &.{.{ "x", "1" }} },
     .{ .src = "brr x = 1; if (true) { x = 2; }", .expect = &.{.{ "x", "2" }} },
     .{ .src = "const a = 1; a = 2;", .err = error.CannotModifyImmutableVariable },
-    .{ .src = "brr a = b;", .err = error.RuntimeError, .code = "I009" },
+    .{ .src = "brr a = b;", .diagnostic = .identifier_not_found },
 
     // Conditionals.
     .{ .src = "brr a = 0; if (1 > 2) { a = 1; } else if (2 > 1) { a = 2; } else { a = 3; }", .expect = &.{.{ "a", "2" }} },
@@ -64,8 +67,8 @@ const test_cases = [_]TestCase{
     .{ .src = "brr s = 0; for (v in [1, 2, 3]) { s += v; }", .expect = &.{.{ "s", "6" }} },
     .{ .src = "brr n = 0; for (c in \"abc\") { n += 1; }", .expect = &.{.{ "n", "3" }} },
     // Both range bounds must be integers (#110).
-    .{ .src = "for (i in 0..\"x\") { }", .err = error.InvalidTypeForRange, .code = "I003" },
-    .{ .src = "for (i in 1.5..3) { }", .err = error.InvalidTypeForRange, .code = "I003" },
+    .{ .src = "for (i in 0..\"x\") { }", .diagnostic = .range_bounds_not_integers },
+    .{ .src = "for (i in 1.5..3) { }", .diagnostic = .range_bounds_not_integers },
     // `continue` skips only the current iteration and the program goes on after the loop (#135).
     .{ .src = "brr i = 0; brr s = 0; while (i < 5) { i += 1; if (i == 3) { continue; } s += i; } brr t = 1;", .expect = &.{ .{ "i", "5" }, .{ "s", "12" }, .{ "t", "1" } } },
     .{ .src = "brr s = 0; for (i in 0..5) { if (i == 1) { continue; } s += i; }", .expect = &.{.{ "s", "9" }} },
@@ -73,29 +76,29 @@ const test_cases = [_]TestCase{
     .{ .src = "brr i = 0; brr s = 0; loop { i += 1; if (i > 4) { break; } if (i == 2) { continue; } s += i; }", .expect = &.{.{ "s", "8" }} },
     // `break` leaves only the innermost loop.
     .{ .src = "brr n = 0; for (i in 0..3) { for (j in 0..10) { if (j == 2) { break; } n += 1; } }", .expect = &.{.{ "n", "6" }} },
-    .{ .src = "break;", .err = error.RuntimeError, .code = "I018" },
-    .{ .src = "brr i = 0; if (true) { continue; }", .err = error.RuntimeError, .code = "I018" },
+    .{ .src = "break;", .diagnostic = .break_outside_loop },
+    .{ .src = "brr i = 0; if (true) { continue; }", .diagnostic = .break_outside_loop },
     // A function body is not inside the caller's loop.
-    .{ .src = "fn f() { break; } for (i in 0..3) { f(); }", .err = error.RuntimeError, .code = "I018" },
+    .{ .src = "fn f() { break; } for (i in 0..3) { f(); }", .diagnostic = .break_outside_loop },
 
     // Arrays.
     .{ .src = "brr a = [1, 2, 3]; brr x = a[1]; a[0] = 9; brr n = a.len;", .expect = &.{ .{ "a", "[9,2,3]" }, .{ "x", "2" }, .{ "n", "3" } } },
     .{ .src = "brr a = [[1], [2, 3]]; a[0].push(4); a.push([5]); brr x = a[1][1];", .expect = &.{ .{ "a", "[[1,4],[2,3],[5]]" }, .{ "x", "3" } } },
-    .{ .src = "brr a = [1]; brr x = a[-1];", .err = error.IndexOutOfBounds, .code = "I011" },
-    .{ .src = "brr a = [1]; brr x = a[true];", .err = error.IndexNotAnInteger, .code = "I012" },
+    .{ .src = "brr a = [1]; brr x = a[-1];", .diagnostic = .index_out_of_bounds },
+    .{ .src = "brr a = [1]; brr x = a[true];", .diagnostic = .index_not_integer },
     // Empty arrays print correctly (#107).
     .{ .src = "brr a = []; brr b = [[], [1]];", .expect = &.{ .{ "a", "[]" }, .{ "b", "[[],[1]]" } } },
     // Index equal to the length is out of bounds (#101).
-    .{ .src = "brr a = [1, 2, 3]; brr x = a[3];", .err = error.IndexOutOfBounds, .code = "I011" },
-    .{ .src = "brr a = [1, 2, 3]; a[3] = 4;", .err = error.IndexOutOfBounds, .code = "I011" },
-    .{ .src = "brr t = (1, 2); brr x = t.2;", .err = error.IndexOutOfBounds, .code = "I013" },
+    .{ .src = "brr a = [1, 2, 3]; brr x = a[3];", .diagnostic = .index_out_of_bounds },
+    .{ .src = "brr a = [1, 2, 3]; a[3] = 4;", .diagnostic = .index_out_of_bounds },
+    .{ .src = "brr t = (1, 2); brr x = t.2;", .diagnostic = .tuple_index_out_of_bounds },
     .{ .src = "brr a = [1, 2, 3]; brr x = a[2]; brr t = (1, 2); brr y = t.1;", .expect = &.{ .{ "x", "3" }, .{ "y", "2" } } },
 
     // Functions.
     .{ .src = "fn add(x, y) { return x + y; } brr r = add(2, 3);", .expect = &.{.{ "r", "5" }} },
     .{ .src = "fn fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); } brr r = fib(10);", .expect = &.{.{ "r", "55" }} },
     .{ .src = "fn f() { } brr r = f();", .expect = &.{.{ "r", "void" }} },
-    .{ .src = "brr a = 1; brr r = a();", .err = error.RuntimeError, .code = "I014" },
+    .{ .src = "brr a = 1; brr r = a();", .diagnostic = .not_callable },
     // `return` inside loops leaves the function (#97).
     .{ .src = "fn w() { brr i = 0; while (i < 3) { return 42; } return 0; } brr r = w();", .expect = &.{.{ "r", "42" }} },
     .{ .src = "fn f() { loop { return 5; } } brr r = f();", .expect = &.{.{ "r", "5" }} },
@@ -126,11 +129,13 @@ const test_cases = [_]TestCase{
 
     // Structs.
     .{ .src = "struct P { x, y, fn sum() { return this.x + this.y; } } brr p = P { x: 1, y: 2 }; p.x = 10; brr a = p.x; brr s = p.sum();", .expect = &.{ .{ "a", "10" }, .{ "s", "12" } } },
-    .{ .src = "struct P { x, } brr p = P { x: 1 }; brr a = p.nope;", .err = error.RuntimeError, .code = "I016" },
-    .{ .src = "struct P { x, } brr p = P { y: 1 };", .err = error.RuntimeError, .code = "I014" },
+    .{ .src = "struct P { x, } brr p = P { x: 1 }; brr a = p.nope;", .diagnostic = .unknown_field_or_method },
+    .{ .src = "struct P { x, } brr p = P { y: 1 };", .diagnostic = .unknown_struct_field },
 };
 
-fn runTestCase(case: TestCase) !void {
+fn runTestCase(comptime case: TestCase) !void {
+    const expected_err: ?Interpreter.Error = if (case.diagnostic) |d| @errorCast(d.info().err) else case.err;
+
     const alloc = std.testing.allocator;
 
     var lexer: Lexer = .{ .source = case.src };
@@ -147,16 +152,16 @@ fn runTestCase(case: TestCase) !void {
     interpreter.output = output_writer.any();
 
     interpreter.interpret(module) catch |err| {
-        const expected = case.err orelse return err;
+        const expected = expected_err orelse return err;
         try std.testing.expectEqual(expected, err);
-        if (case.code) |code| {
+        if (case.diagnostic) |d| {
             const log = interpreter.diagnostic_log.items;
             try std.testing.expect(log.len > 0);
-            try std.testing.expectEqualStrings(code, log[log.len - 1].code.?);
+            try std.testing.expectEqualStrings(comptime diagnostics.code(d), log[log.len - 1].code.?);
         }
         return;
     };
-    if (case.err) |expected| {
+    if (expected_err) |expected| {
         std.debug.print("expected error {s}, but program succeeded\n", .{@errorName(expected)});
         return error.TestExpectedError;
     }
@@ -182,7 +187,8 @@ fn runTestCase(case: TestCase) !void {
 
 test "Interpreter regression cases" {
     var failed: usize = 0;
-    for (test_cases) |case| {
+    // `inline` so each case is comptime-known, which lets diagnostics be checked by name.
+    inline for (test_cases) |case| {
         runTestCase(case) catch |err| {
             std.debug.print("FAILED ({s}):\n  {s}\n\n", .{ @errorName(err), case.src });
             failed += 1;

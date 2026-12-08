@@ -19,6 +19,7 @@ pub const analysis = struct {
 
 test {
     _ = @import("Lexer.zig");
+    _ = @import("diagnostics.zig");
     _ = @import("parse/Parser.zig");
     _ = @import("parse/ast.zig");
     _ = @import("interpreter/Interpreter.zig");

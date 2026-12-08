@@ -1,0 +1,195 @@
+//! Central registry of every diagnostic (error) Patapim can report.
+//!
+//! Each stage of the language has its own enum. The enum value is the diagnostic's number,
+//! and the code shown to users is the stage prefix followed by that number, e.g. `I011`.
+//!
+//! To add a diagnostic:
+//! 1. Add an entry to the stage's enum with the next free number.
+//!    The compiler rejects duplicate numbers.
+//! 2. Add its message, label and Zig error to the `info` switch below the enum.
+//!    The message is a format string; its arguments are checked at comptime
+//!    at every place the diagnostic is reported.
+//! 3. Report it, e.g. `return self.report(.index_out_of_bounds, node.span, .{index});`.
+//!
+//! Never renumber or reuse a number, so codes stay searchable for users.
+
+const std = @import("std");
+
+const reportz = @import("reportz");
+
+const common = @import("common.zig");
+
+pub const Info = struct {
+    // Format string of the main message. Arguments come from the call site.
+    message: []const u8,
+    // Short text shown next to the highlighted source code.
+    label: []const u8,
+    // Zig error returned to the caller. Must be in the stage's error set.
+    err: anyerror,
+};
+
+// Code shown to the user, e.g. `I011`.
+pub fn code(comptime diagnostic: anytype) []const u8 {
+    return std.fmt.comptimePrint("{s}{d:0>3}", .{ @TypeOf(diagnostic).prefix, @intFromEnum(diagnostic) });
+}
+
+// Builds a renderable diagnostic. Message and label are allocated with `allocator`.
+pub fn build(
+    comptime diagnostic: anytype,
+    args: anytype,
+    allocator: std.mem.Allocator,
+    source_id: []const u8,
+    span: common.Span,
+) std.mem.Allocator.Error!reportz.reports.Diagnostic {
+    const info = comptime diagnostic.info();
+
+    const labels = try allocator.alloc(reportz.reports.Label, 1);
+    labels[0] = .{
+        .span = span.asReportz(),
+        .message = info.label,
+        .color = @TypeOf(diagnostic).color,
+    };
+
+    return .{
+        .source_id = source_id,
+        .severity = .@"error",
+        .code = comptime code(diagnostic),
+        .message = try std.fmt.allocPrint(allocator, info.message, args),
+        .labels = labels,
+    };
+}
+
+pub const Lexer = enum(u16) {
+    unterminated_multiline_comment = 1,
+    multiple_dots_in_float = 2,
+    number_must_end_with_digit = 3,
+    invalid_float_literal = 4,
+    invalid_integer_literal = 5,
+    missing_binary_digits = 6,
+    missing_octal_digits = 7,
+    missing_hex_digits = 8,
+    scientific_notation_unsupported = 9,
+    float_in_non_decimal_base = 10,
+    misplaced_underscore = 11,
+    unterminated_character_literal = 12,
+    unterminated_string_literal = 13,
+    eof_in_character_literal = 14,
+    eof_in_escape_sequence = 15,
+    unknown_escape_sequence = 16,
+
+    pub const prefix = "L";
+    pub const color: reportz.ansi.AnsiColor = .{ .basic = .magenta };
+
+    pub fn info(comptime self: Lexer) Info {
+        const label = "During scanning of this token.";
+        return switch (self) {
+            .unterminated_multiline_comment => .{ .message = "Unterminated multiline comment.", .label = label, .err = error.UnterminatedMultilineComment },
+            .multiple_dots_in_float => .{ .message = "Floating number has multiple dots.", .label = label, .err = error.InvalidNumberLiteral },
+            .number_must_end_with_digit => .{ .message = "Last character in numeric literal must be a digit.", .label = label, .err = error.InvalidNumberLiteral },
+            .invalid_float_literal => .{ .message = "Invalid float literal. If you see this please open an issue on GitHub.", .label = label, .err = error.InvalidNumberLiteral },
+            .invalid_integer_literal => .{ .message = "Invalid integer literal. If you see this please open an issue on GitHub.", .label = label, .err = error.InvalidNumberLiteral },
+            .missing_binary_digits => .{ .message = "Invalid number literal. Expected binary number after '0b'.", .label = label, .err = error.InvalidNumberLiteral },
+            .missing_octal_digits => .{ .message = "Invalid number literal. Expected octal number after '0o'.", .label = label, .err = error.InvalidNumberLiteral },
+            .missing_hex_digits => .{ .message = "Invalid number literal. Expected hexadecimal number after '0x'.", .label = label, .err = error.InvalidNumberLiteral },
+            .scientific_notation_unsupported => .{ .message = "Floating point numbers in scientific notation are not supported.", .label = label, .err = error.InvalidNumberLiteral },
+            .float_in_non_decimal_base => .{ .message = "Floating point numbers are only supported in decimal base.", .label = label, .err = error.InvalidNumberLiteral },
+            .misplaced_underscore => .{ .message = "Underscore in numeric literal must be between digits.", .label = label, .err = error.InvalidNumberLiteral },
+            .unterminated_character_literal => .{ .message = "Unterminated character literal, expected a closing '.", .label = label, .err = error.UnterminatedCharacterLiteral },
+            .unterminated_string_literal => .{ .message = "Unterminated string literal.", .label = label, .err = error.UnterminatedStringLiteral },
+            .eof_in_character_literal => .{ .message = "Unexpected end of file in character literal.", .label = label, .err = error.InvalidCharacterLiteral },
+            .eof_in_escape_sequence => .{ .message = "Unexpected end of file in escape sequence.", .label = label, .err = error.InvalidEscapeSequence },
+            .unknown_escape_sequence => .{ .message = "Unknown escape sequence.", .label = label, .err = error.InvalidEscapeSequence },
+        };
+    }
+};
+
+pub const Parser = enum(u16) {
+    invalid_token = 1,
+    expected_statement = 2,
+    expected_expression_atom = 3,
+    empty_parentheses = 4,
+
+    pub const prefix = "P";
+    pub const color: reportz.ansi.AnsiColor = .{ .basic = .magenta };
+
+    pub fn info(comptime self: Parser) Info {
+        return switch (self) {
+            .invalid_token => .{ .message = "Found invalid token. Expected '{any}' but got '{s}'.", .label = "Found this token.", .err = error.InvalidToken },
+            .expected_statement => .{ .message = "Expected statement, but found something else.", .label = "Found this instead.", .err = error.ExpectedStatement },
+            .expected_expression_atom => .{ .message = "Expected an expression atom.", .label = "Found this instead.", .err = error.ExpectedExpressionAtom },
+            .empty_parentheses => .{ .message = "Unexpected empty parentheses.", .label = "Found empty parentheses.", .err = error.UnexpectedToken },
+        };
+    }
+};
+
+pub const Analysis = enum(u16) {
+    unknown_variable = 1,
+
+    pub const prefix = "A";
+    pub const color: reportz.ansi.AnsiColor = .{ .basic = .magenta };
+
+    pub fn info(comptime self: Analysis) Info {
+        return switch (self) {
+            .unknown_variable => .{ .message = "Variable with name '{s}' does not exist here.", .label = "Name referenced here.", .err = error.UnknownVariable },
+        };
+    }
+};
+
+pub const Interpreter = enum(u16) {
+    node_not_found = 1,
+    identifier_not_found = 2,
+    range_bounds_not_integers = 3,
+    unsupported_binary_operator = 4,
+    unsupported_unary_operator = 5,
+    unsupported_node = 6,
+    identifier_node_not_found = 7,
+    name_not_identifier = 8,
+    // 9 and 10 are retired (were duplicates of 2 and 1).
+    index_out_of_bounds = 11,
+    index_not_integer = 12,
+    tuple_index_out_of_bounds = 13,
+    unknown_struct_field = 14,
+    native_argument_type_mismatch = 15,
+    unknown_field_or_method = 16,
+    assign_to_immutable = 17,
+    break_outside_loop = 18,
+    invalid_for_iterable = 19,
+    native_argument_count_mismatch = 20,
+    not_callable = 21,
+    native_function_load_failed = 22,
+
+    pub const prefix = "I";
+    pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
+
+    pub fn info(comptime self: Interpreter) Info {
+        return switch (self) {
+            .node_not_found => .{ .message = "Node with ID {} does not exist.", .label = "Node ID out of bounds.", .err = error.InvalidNodeId },
+            .identifier_not_found => .{ .message = "Identifier '{s}' not found in the current environment.", .label = "Identifier not found.", .err = error.RuntimeError },
+            .range_bounds_not_integers => .{ .message = "Range start and end values must be integers, found: {s} and {s}.", .label = "Invalid range start or end value type.", .err = error.InvalidTypeForRange },
+            .unsupported_binary_operator => .{ .message = "Unsupported binary operator: {s}.", .label = "Unsupported binary operator.", .err = error.UnsupportedNodeType },
+            .unsupported_unary_operator => .{ .message = "Unsupported unary operator: {s}.", .label = "Unsupported unary operator.", .err = error.UnsupportedNodeType },
+            .unsupported_node => .{ .message = "Unsupported node type: {s}.", .label = "Unsupported node type.", .err = error.UnsupportedNodeType },
+            .identifier_node_not_found => .{ .message = "Identifier with ID {} does not exist.", .label = "Variable name ID out of bounds.", .err = error.InvalidNodeId },
+            .name_not_identifier => .{ .message = "Name must be an identifier, found: {s}.", .label = "Invalid name.", .err = error.UnsupportedNodeType },
+            .index_out_of_bounds => .{ .message = "Index out of bounds: {d}.", .label = "Index out of bounds.", .err = error.IndexOutOfBounds },
+            .index_not_integer => .{ .message = "Index must be an integer, found: {s}.", .label = "Index must be an integer.", .err = error.IndexNotAnInteger },
+            .tuple_index_out_of_bounds => .{ .message = "Tuple index out of bounds: {d}.", .label = "Tuple index out of bounds.", .err = error.IndexOutOfBounds },
+            .unknown_struct_field => .{ .message = "Field '{s}' does not exist in struct type '{s}'.", .label = "Field does not exist in struct type.", .err = error.RuntimeError },
+            .native_argument_type_mismatch => .{ .message = "Native function parameter {d} expects type {s}, but got {s}.", .label = "Argument type mismatch.", .err = error.RuntimeError },
+            .unknown_field_or_method => .{ .message = "Field or method '{s}' does not exist in struct type '{s}'.", .label = "Field or method does not exist in struct type.", .err = error.RuntimeError },
+            .assign_to_immutable => .{ .message = "Cannot assign to immutable variable '{s}'.", .label = "Variable is immutable.", .err = error.CannotModifyImmutableVariable },
+            .break_outside_loop => .{ .message = "'{s}' outside of a loop.", .label = "Not inside a loop.", .err = error.RuntimeError },
+            .invalid_for_iterable => .{ .message = "For loop iterable must be an array or a string, found: {s}.", .label = "Invalid iterable type.", .err = error.RuntimeError },
+            .native_argument_count_mismatch => .{ .message = "Native function expects {d} arguments, but got {d}.", .label = "Argument count mismatch.", .err = error.RuntimeError },
+            .not_callable => .{ .message = "Called value is not a function.", .label = "This is not callable.", .err = error.RuntimeError },
+            .native_function_load_failed => .{ .message = "Failed to load native function '{s}' from library '{s}'.", .label = "Failed to load native function.", .err = error.NativeFunctionLoadError },
+        };
+    }
+};
+
+test "Diagnostic codes" {
+    try std.testing.expectEqualStrings("I011", code(Interpreter.index_out_of_bounds));
+    try std.testing.expectEqualStrings("L009", code(Lexer.scientific_notation_unsupported));
+    try std.testing.expectEqualStrings("P001", code(Parser.invalid_token));
+    try std.testing.expectEqualStrings("A001", code(Analysis.unknown_variable));
+}
