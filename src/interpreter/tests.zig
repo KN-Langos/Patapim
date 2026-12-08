@@ -43,6 +43,17 @@ const test_cases = [_]TestCase{
     .{ .src = "brr s = 0; for (i in 0..10) { if (i == 3) { break; } s += i; }", .expect = &.{.{ "s", "3" }} },
     .{ .src = "brr s = 0; for (v in [1, 2, 3]) { s += v; }", .expect = &.{.{ "s", "6" }} },
     .{ .src = "brr n = 0; for (c in \"abc\") { n += 1; }", .expect = &.{.{ "n", "3" }} },
+    // `continue` skips only the current iteration and the program goes on after the loop (#135).
+    .{ .src = "brr i = 0; brr s = 0; while (i < 5) { i += 1; if (i == 3) { continue; } s += i; } brr t = 1;", .expect = &.{ .{ "i", "5" }, .{ "s", "12" }, .{ "t", "1" } } },
+    .{ .src = "brr s = 0; for (i in 0..5) { if (i == 1) { continue; } s += i; }", .expect = &.{.{ "s", "9" }} },
+    .{ .src = "brr s = 0; for (v in [1, 2, 3]) { if (v == 2) { continue; } s += v; }", .expect = &.{.{ "s", "4" }} },
+    .{ .src = "brr i = 0; brr s = 0; loop { i += 1; if (i > 4) { break; } if (i == 2) { continue; } s += i; }", .expect = &.{.{ "s", "8" }} },
+    // `break` leaves only the innermost loop.
+    .{ .src = "brr n = 0; for (i in 0..3) { for (j in 0..10) { if (j == 2) { break; } n += 1; } }", .expect = &.{.{ "n", "6" }} },
+    .{ .src = "break;", .err = error.RuntimeError, .code = "I018" },
+    .{ .src = "brr i = 0; if (true) { continue; }", .err = error.RuntimeError, .code = "I018" },
+    // A function body is not inside the caller's loop.
+    .{ .src = "fn f() { break; } for (i in 0..3) { f(); }", .err = error.RuntimeError, .code = "I018" },
 
     // Arrays.
     .{ .src = "brr a = [1, 2, 3]; brr x = a[1]; a[0] = 9; brr n = a.len;", .expect = &.{ .{ "a", "[9,2,3]" }, .{ "x", "2" }, .{ "n", "3" } } },
@@ -55,6 +66,16 @@ const test_cases = [_]TestCase{
     .{ .src = "fn fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); } brr r = fib(10);", .expect = &.{.{ "r", "55" }} },
     .{ .src = "fn f() { } brr r = f();", .expect = &.{.{ "r", "void" }} },
     .{ .src = "brr a = 1; brr r = a();", .err = error.RuntimeError, .code = "I014" },
+    // `return` inside loops leaves the function (#97).
+    .{ .src = "fn w() { brr i = 0; while (i < 3) { return 42; } return 0; } brr r = w();", .expect = &.{.{ "r", "42" }} },
+    .{ .src = "fn f() { loop { return 5; } } brr r = f();", .expect = &.{.{ "r", "5" }} },
+    .{ .src = "fn f() { for (i in 0..10) { for (j in 0..10) { if (i * j == 6) { return i + j; } } } return 0; } brr r = f();", .expect = &.{.{ "r", "7" }} },
+    .{ .src = "fn find(a, x) { for (v in a) { if (v == x) { return true; } } return false; } brr y = find([1, 2], 2); brr n = find([1, 2], 3);", .expect = &.{ .{ "y", "true" }, .{ "n", "false" } } },
+    // `return` in a function called inside a loop doesn't end the loop.
+    .{ .src = "fn one() { return 1; } brr s = 0; for (i in 0..3) { s += one(); }", .expect = &.{.{ "s", "3" }} },
+    .{ .src = "fn f() { return 1; brr x = undefinedName; } brr r = f(); brr after = 2;", .expect = &.{ .{ "r", "1" }, .{ "after", "2" } } },
+    // Top-level `return` ends the program.
+    .{ .src = "brr a = 1; return; a = 2;", .expect = &.{.{ "a", "1" }} },
 
     // Tuples.
     .{ .src = "brr t = (1, \"two\", 3); brr x = t.1;", .expect = &.{ .{ "t", "(1, two, 3)" }, .{ "x", "two" } } },
@@ -76,7 +97,6 @@ fn runTestCase(case: TestCase) !void {
     var interpreter = try Interpreter.init(alloc, &parser.tree, "test");
     defer interpreter.deinit();
 
-    Interpreter.flow_control = .NOTHING; // Global state leaks between runs until #118.
     interpreter.interpret(module) catch |err| {
         const expected = case.err orelse return err;
         try std.testing.expectEqual(expected, err);
