@@ -177,7 +177,9 @@ pub const Environment = struct {
     values: std.StringHashMap(VariableBinding),
     types: std.StringHashMap(StructType), // This is used to store struct types.
     is_top_level: bool = false, // Indicates if this is the top-level environment.
-    arena_allocator: std.heap.ArenaAllocator,
+    // Set when a function or struct type keeps a pointer to this environment.
+    // Captured environments are owned by the interpreter and freed only at its end.
+    captured: bool = false,
     this_context: ?RuntimeValue = null,
 
     // Initializes a new environment with an optional parent environment.
@@ -189,7 +191,6 @@ pub const Environment = struct {
             .values = std.StringHashMap(VariableBinding).init(allocator),
             .types = std.StringHashMap(StructType).init(allocator),
             .is_top_level = is_top_level,
-            .arena_allocator = std.heap.ArenaAllocator.init(allocator),
         };
     }
 
@@ -199,7 +200,6 @@ pub const Environment = struct {
     pub fn deinit(self: *Environment) void {
         self.values.deinit();
         self.types.deinit();
-        self.arena_allocator.deinit();
     }
 
     // Gets the value associated with the given key in the environment.

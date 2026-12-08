@@ -11,7 +11,14 @@ source_id: []const u8,
 allocator: std.mem.Allocator,
 tree: *const ast.Tree,
 global_env: runtime.Environment,
+// Runtime values (arrays, strings, tuples, ...) live here for the whole run,
+// so they can safely outlive the scope that created them.
 mem_alloc_arena: std.heap.ArenaAllocator,
+// Environments captured by functions or struct types, freed in `deinit`.
+// All other environments are freed as soon as their scope ends (see `releaseEnv`).
+// Without a garbage collector this list only grows, e.g. a function defined
+// inside a loop body keeps one environment per iteration alive.
+captured_envs: std.ArrayList(*runtime.Environment),
 
 // Diagnostics for logging errors.
 // These are untouched until the error occurs.
@@ -43,6 +50,7 @@ pub fn init(allocator: std.mem.Allocator, tree: *const ast.Tree, source_id: []co
         .diagnostic_arena = .init(allocator),
         .diagnostic_log = .init(allocator),
         .mem_alloc_arena = std.heap.ArenaAllocator.init(allocator),
+        .captured_envs = .init(allocator),
     };
 }
 
@@ -54,7 +62,38 @@ pub fn deinit(self: *Self) void {
     self.diagnostic_log.deinit();
     self.diagnostic_arena.deinit();
     self.global_env.deinit();
+    for (self.captured_envs.items) |env| self.destroyEnv(env);
+    self.captured_envs.deinit();
     self.mem_alloc_arena.deinit();
+}
+
+// Creates a new scope. Pair it with `releaseEnv` when the scope ends.
+fn newEnv(self: *Self, parent: *runtime.Environment) Self.Error!*runtime.Environment {
+    const env = try self.allocator.create(runtime.Environment);
+    env.* = try runtime.Environment.init(self.allocator, parent, false);
+    return env;
+}
+
+// Frees a scope created by `newEnv`, unless something captured it.
+fn releaseEnv(self: *Self, env: *runtime.Environment) void {
+    if (!env.captured) self.destroyEnv(env);
+}
+
+fn destroyEnv(self: *Self, env: *runtime.Environment) void {
+    env.deinit();
+    self.allocator.destroy(env);
+}
+
+// Marks `env` and all of its parents as captured, so they outlive their scopes.
+// Ownership moves to `captured_envs`.
+fn markCaptured(self: *Self, env: *runtime.Environment) Self.Error!void {
+    var current: ?*runtime.Environment = env;
+    while (current) |e| : (current = e.parent) {
+        // Parents of a captured environment are already captured.
+        if (e.captured or e == &self.global_env) return;
+        try self.captured_envs.append(e);
+        e.captured = true;
+    }
 }
 
 // Prints debug information about the interpreter's state.
@@ -162,16 +201,12 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
 
             var heap_env: ?*runtime.Environment = null;
             if (!env.is_top_level) {
-                heap_env = try self.allocator.create(runtime.Environment);
-                heap_env.?.* = try runtime.Environment.init(self.allocator, env, false);
+                heap_env = try self.newEnv(env);
                 block_env = heap_env.?;
             }
             env.is_top_level = false;
 
-            defer if (heap_env) |e| {
-                e.deinit();
-                self.allocator.destroy(e);
-            };
+            defer if (heap_env) |e| self.releaseEnv(e);
 
             for (code_block) |stmt_id| {
                 result = try self.evalNode(tree, stmt_id, block_env);
@@ -352,7 +387,8 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
                 param_names[i] = name;
             }
 
-            // Create a new function value.
+            // Create a new function value. It keeps its defining scope alive.
+            try self.markCaptured(env);
             const function_value = runtime.FunctionValue{
                 .parameters = param_names,
                 .body_id = function_def.body,
@@ -926,8 +962,9 @@ pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node,
     }
 
     var functions = std.StringHashMap(runtime.FunctionValue).init(self.mem_alloc_arena.allocator());
-    const struct_env = try self.mem_alloc_arena.allocator().create(runtime.Environment);
-    struct_env.* = try runtime.Environment.init(self.allocator, env, false);
+    // Methods keep this environment (and the scope the struct is declared in) alive.
+    const struct_env = try self.newEnv(env);
+    try self.markCaptured(struct_env);
 
     for (struct_decl.decls) |decl_id| {
         const decl_node = ((tree.getNode(decl_id)).?).kind.function_def;
@@ -1020,8 +1057,8 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
 
     switch (func_value) {
         .Function => |fun| {
-            var func_env = try runtime.Environment.init(self.allocator, func_value.Function.environment, false);
-            defer func_env.deinit();
+            const func_env = try self.newEnv(fun.environment);
+            defer self.releaseEnv(func_env);
 
             for (fun.parameters, 0..) |param_name, i| {
                 const arg = try self.evalNode(tree, func_call.arguments[i], env);
@@ -1035,7 +1072,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             self.loop_depth = 0;
             defer self.loop_depth = caller_loop_depth;
 
-            _ = self.evalNode(tree, func_value.Function.body_id, &func_env) catch |err| switch (err) {
+            _ = self.evalNode(tree, fun.body_id, func_env) catch |err| switch (err) {
                 error.Return => result = self.return_value,
                 else => return err,
             };
@@ -1191,8 +1228,8 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
 
     const iterable = try self.getNode(tree, for_loop.iterable, node.span);
 
-    var loop_env = try runtime.Environment.init(self.allocator, env, false);
-    defer loop_env.deinit();
+    const loop_env = try self.newEnv(env);
+    defer self.releaseEnv(loop_env);
 
     try loop_env.define(for_loop_variable, .{ .Integer = 0 }, true);
 
@@ -1221,7 +1258,7 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
 
         while (i < end) : (i += 1) {
             try loop_env.set(for_loop_variable, .{ .Integer = i });
-            if (!try self.evalLoopBody(tree, for_loop.body, &loop_env)) break;
+            if (!try self.evalLoopBody(tree, for_loop.body, loop_env)) break;
         }
 
         return .Void;
@@ -1235,16 +1272,14 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
             const items = array.items;
             for (items) |item| {
                 try loop_env.set(for_loop_variable, item);
-                if (!try self.evalLoopBody(tree, for_loop.body, &loop_env)) break;
+                if (!try self.evalLoopBody(tree, for_loop.body, loop_env)) break;
             }
         },
         .String => |string| {
-            var buf: [1]u8 = undefined;
-            for (string) |char| {
-                buf[0] = char;
-                const char_str: []const u8 = &buf;
-                try loop_env.set(for_loop_variable, .{ .String = char_str });
-                if (!try self.evalLoopBody(tree, for_loop.body, &loop_env)) break;
+            // Each character is a slice of the string itself, so it lives as long as the string.
+            for (0..string.len) |i| {
+                try loop_env.set(for_loop_variable, .{ .String = string[i .. i + 1] });
+                if (!try self.evalLoopBody(tree, for_loop.body, loop_env)) break;
             }
         },
         else => return self.reportError(
@@ -1383,11 +1418,10 @@ fn compare(self: *Self, t1: runtime.RuntimeValue, t2: runtime.RuntimeValue) Self
 pub fn evalArrayLiteral(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const array_literal = node.kind.array_literal;
 
-    const alloc = env.arena_allocator.allocator();
+    // Arrays live for the whole run, as they may outlive this scope.
+    const alloc = self.mem_alloc_arena.allocator();
     var return_array = try alloc.create(std.ArrayList(runtime.RuntimeValue));
-    errdefer alloc.destroy(return_array);
-    return_array.* = .init(env.arena_allocator.allocator());
-    errdefer return_array.deinit();
+    return_array.* = .init(alloc);
 
     for (array_literal.elements) |element| {
         try return_array.append(try evalNode(self, tree, element, env));
