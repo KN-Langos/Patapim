@@ -51,6 +51,24 @@ Poniższe pomysły są wstępne i mogą ulec zmianie:
 
 ---
 
+## 🔧 Budowanie i uruchamianie
+
+Potrzebny jest [Zig](https://ziglang.org/) w wersji 0.14.1.
+
+```sh
+# Do uruchamiania programów: wersja zoptymalizowana.
+zig build -Doptimize=ReleaseFast
+./zig-out/bin/Patapim run program.brr
+
+# Do pracy nad interpreterem: wersja debug (domyślna) i testy.
+zig build
+zig build test
+```
+
+Wersja debug (zwykłe `zig build`) jest **20–90× wolniejsza** od `ReleaseFast`, ponieważ sprawdza błędy i wycieki pamięci i nie jest optymalizowana. Do mierzenia wydajności zawsze używaj wersji `ReleaseFast` (albo `ReleaseSafe`, która zachowuje sprawdzanie błędów).
+
+---
+
 ## 📫 Kontakt i współpraca
 
 Chcesz dowiedzieć się więcej albo dołączyć?
