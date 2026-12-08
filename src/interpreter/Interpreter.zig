@@ -78,7 +78,7 @@ const LOG = std.log.scoped(.interpreter);
 // Initializes the interpreter with the given AST tree and global environment.
 // The global environment is used to store variables and their values.
 pub fn init(allocator: std.mem.Allocator, tree: *const ast.Tree) !Self {
-    const global_environment = try runtime.Environment.init(allocator, null, true);
+    const global_environment = try runtime.Environment.init(allocator, null);
 
     return Self{
         .allocator = allocator,
@@ -115,7 +115,7 @@ pub fn lookup(env: *const runtime.Environment, name: []const u8) ?runtime.Runtim
 // Creates a new scope. Pair it with `releaseEnv` when the scope ends.
 pub fn newEnv(self: *Self, parent: *runtime.Environment) Self.Error!*runtime.Environment {
     const env = try self.allocator.create(runtime.Environment);
-    env.* = try runtime.Environment.init(self.allocator, parent, false);
+    env.* = try runtime.Environment.init(self.allocator, parent);
     return env;
 }
 
@@ -206,28 +206,22 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
 
     return switch (node.kind) {
         .module => |module| {
-            // Evaluate the module, which is the root of the AST.
-            var result: runtime.RuntimeValue = .Null;
-            result = try self.evalNode(tree, module.body, env);
-            return result;
+            // A file's top-level statements run directly in `env`, its top-level scope.
+            const body = try self.getNode(tree, module.body, node.span);
+            for (body.kind.code_block) |stmt_id| {
+                _ = try self.evalNode(tree, stmt_id, env);
+            }
+            return .Null;
         },
         .code_block => |code_block| {
-            // Evaluate the code block, which is a sequence of statements.
-            var block_env = env;
-
-            var heap_env: ?*runtime.Environment = null;
-            if (!env.is_top_level) {
-                heap_env = try self.newEnv(env);
-                block_env = heap_env.?;
-            }
-            env.is_top_level = false;
-
-            defer if (heap_env) |e| self.releaseEnv(e);
+            // Every block has its own scope.
+            const block_env = try self.newEnv(env);
+            defer self.releaseEnv(block_env);
 
             for (code_block) |stmt_id| {
                 _ = try self.evalNode(tree, stmt_id, block_env);
             }
-            return runtime.RuntimeValue.Null;
+            return .Null;
         },
         .array_literal => evalArrayLiteral(self, tree, node, env),
         .indexed_access => evalIndexedAccess(self, tree, node, env),

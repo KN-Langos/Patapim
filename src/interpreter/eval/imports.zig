@@ -38,7 +38,7 @@ fn runModule(self: *Self, module: *const Program.Module) Self.Error!runtime.Modu
 
     // The scope lives for the whole run: the file's functions keep using it.
     const env = try self.allocator.create(runtime.Environment);
-    env.* = try runtime.Environment.init(self.allocator, null, true);
+    env.* = try runtime.Environment.init(self.allocator, null);
     try self.markCaptured(env);
 
     const importer_tree = self.tree;

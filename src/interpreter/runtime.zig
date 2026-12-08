@@ -260,7 +260,6 @@ pub const Environment = struct {
     parent: ?*Environment,
     values: std.StringHashMap(VariableBinding),
     types: std.StringHashMap(*const StructType), // This is used to store struct types.
-    is_top_level: bool = false, // Indicates if this is the top-level environment.
     // Set when a function or struct type keeps a pointer to this environment.
     // Captured environments are owned by the interpreter and freed only at its end.
     captured: bool = false,
@@ -268,12 +267,11 @@ pub const Environment = struct {
     // Initializes a new environment with an optional parent environment.
     // The parent environment allows for variable lookups in outer scopes.
     // It returns an error if the initialization fails.
-    pub fn init(allocator: std.mem.Allocator, parent: ?*Environment, is_top_level: bool) !Environment {
+    pub fn init(allocator: std.mem.Allocator, parent: ?*Environment) !Environment {
         return Environment{
             .parent = parent,
             .values = std.StringHashMap(VariableBinding).init(allocator),
             .types = std.StringHashMap(*const StructType).init(allocator),
-            .is_top_level = is_top_level,
         };
     }
 
