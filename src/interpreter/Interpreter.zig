@@ -18,17 +18,17 @@ mem_alloc_arena: std.heap.ArenaAllocator,
 diagnostic_arena: std.heap.ArenaAllocator,
 diagnostic_log: std.ArrayList(reportz.reports.Diagnostic),
 
+// Control flow (`break`, `continue`, `return`) is propagated as Zig errors
+// (`error.Break`, `error.Continue`, `error.Return`) up the call stack.
+// Loops catch `Break` and `Continue`, function calls catch `Return`.
+// The returned value is stored here while `error.Return` propagates.
+return_value: runtime.RuntimeValue = .Void,
+// Number of loops enclosing the code being evaluated in the current function.
+// Used to reject `break` and `continue` outside of a loop.
+loop_depth: usize = 0,
+
 pub const Self = @This();
 const LOG = std.log.scoped(.interpreter);
-
-pub const FlowControl = union(enum) {
-    NOTHING,
-    BREAK,
-    CONTINUE,
-    RETURN: runtime.RuntimeValue,
-};
-
-pub var flow_control: FlowControl = .NOTHING;
 
 // Initializes the interpreter with the given AST tree and global environment.
 // The global environment is used to store variables and their values.
@@ -87,6 +87,10 @@ pub const Error = error{
     IndexNotAnInteger,
     NativeFunctionLoadError,
     InvalidTypeForRange,
+    // Control flow, see `return_value`.
+    Break,
+    Continue,
+    Return,
 } || runtime.Error || std.DynLib.Error || std.mem.Allocator.Error;
 
 // Reports an error with the given code, message format, and arguments.
@@ -132,21 +136,16 @@ pub fn reportError(
 // It evaluates the nodes in the tree and executes the corresponding actions.
 // The global environment is used to store variable bindings and their values.
 pub fn interpret(self: *Self, root_id: usize) !void {
-    _ = try self.evalNode(self.tree, root_id, &self.global_env);
+    _ = self.evalNode(self.tree, root_id, &self.global_env) catch |err| switch (err) {
+        error.Return => {}, // Top-level `return` ends the program.
+        else => return err,
+    };
 }
 
 // Evaluates a node in the AST tree.
 // It dispatches the evaluation to the appropriate handler based on the node type.
 // The node can be a module, code block, expression, or variable declaration.
 pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    if (flow_control != .NOTHING) {
-        if (flow_control == .RETURN) {
-            return flow_control.RETURN;
-        }
-
-        return .Void;
-    }
-
     const node = try self.getNode(tree, node_id, common.Span{ .start = node_id, .end = node_id + 1 });
 
     return switch (node.kind) {
@@ -370,23 +369,29 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         .loop => return try self.evalLoop(tree, node, env),
         .while_loop => return try self.evalWhile(tree, node, env),
         .for_loop => return try self.evalForLoop(tree, node, env),
-        .break_stmt => {
-            flow_control = .BREAK;
-            return runtime.RuntimeValue.Void;
-        },
-        .continue_stmt => {
-            flow_control = .CONTINUE;
-            return runtime.RuntimeValue.Void;
+        .break_stmt, .continue_stmt => {
+            const keyword = if (node.kind == .break_stmt) "break" else "continue";
+            if (self.loop_depth == 0) return self.reportError(
+                "I018",
+                "'{s}' outside of a loop.",
+                .{keyword},
+                error.RuntimeError,
+                .{
+                    .labels = &.{.{
+                        .color = .{ .basic = .red },
+                        .span = node.span.asReportz(),
+                        .message = "Not inside a loop.",
+                    }},
+                },
+            );
+            return if (node.kind == .break_stmt) error.Break else error.Continue;
         },
         .return_stmt => |returnStmt| {
-            if (returnStmt.value == null) {
-                flow_control = .{ .RETURN = runtime.RuntimeValue.Void };
-            } else {
-                const return_value = try self.evalNode(tree, returnStmt.value.?, env);
-                flow_control = .{ .RETURN = return_value };
-            }
-
-            return flow_control.RETURN;
+            self.return_value = if (returnStmt.value) |value_id|
+                try self.evalNode(tree, value_id, env)
+            else
+                .Void;
+            return error.Return;
         },
         .inline_conditional => return try self.evalInlineConditional(tree, node, env),
         .struct_decl => return try self.evalStructDeclaration(tree, node, env),
@@ -1011,6 +1016,7 @@ pub fn evalNativeFunctionDeclaration(self: *Self, tree: *const ast.Tree, node: a
 pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const func_call = node.kind.function_call;
     const func_value = try self.evalNode(tree, func_call.target, env);
+    var result: runtime.RuntimeValue = .Void;
 
     switch (func_value) {
         .Function => |fun| {
@@ -1024,7 +1030,15 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             if (env.this_context) |this|
                 try func_env.define("this", this, false);
 
-            _ = try self.evalNode(tree, func_value.Function.body_id, &func_env);
+            // Loops of the caller don't enclose the function body.
+            const caller_loop_depth = self.loop_depth;
+            self.loop_depth = 0;
+            defer self.loop_depth = caller_loop_depth;
+
+            _ = self.evalNode(tree, func_value.Function.body_id, &func_env) catch |err| switch (err) {
+                error.Return => result = self.return_value,
+                else => return err,
+            };
         },
 
         .IntrinsicFunction => |fun| {
@@ -1036,7 +1050,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
                 args[i] = arg;
             }
 
-            flow_control = .{ .RETURN = try fun.ptr(env.this_context, args, env) };
+            result = try fun.ptr(env.this_context, args, env);
         },
 
         .NativeFunction => |native_fn| {
@@ -1094,9 +1108,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             }
 
             // Call the native function.
-            var result: runtime.RuntimeValue = runtime.RuntimeValue.Void;
             native_fn.fn_ptr(&args[0], args.len, &result);
-            flow_control = .{ .RETURN = result };
         },
 
         else => return self.reportError(
@@ -1114,15 +1126,8 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
         ),
     }
 
-    defer flow_control = .NOTHING;
-
-    if (flow_control == .RETURN) {
-        env.this_context = flow_control.RETURN;
-        return flow_control.RETURN;
-    } else {
-        env.this_context = runtime.RuntimeValue.Void;
-        return runtime.RuntimeValue.Void;
-    }
+    env.this_context = result;
+    return result;
 }
 
 pub fn evalConditional(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
@@ -1149,48 +1154,35 @@ pub fn evalConditional(self: *Self, tree: *const ast.Tree, node: ast.Node, env: 
     return runtime.RuntimeValue.Void;
 }
 
-pub fn checkBreak() bool {
-    if (flow_control == .BREAK) {
-        flow_control = .NOTHING;
-        return true;
-    } else {
-        flow_control = .NOTHING;
-        return false;
-    }
+// Evaluates one iteration of a loop body.
+// Returns false if the loop should stop because of `break`.
+// `continue` just ends the iteration; `return` and other errors propagate.
+fn evalLoopBody(self: *Self, tree: *const ast.Tree, body: usize, env: *runtime.Environment) Self.Error!bool {
+    self.loop_depth += 1;
+    defer self.loop_depth -= 1;
+
+    _ = self.evalNode(tree, body, env) catch |err| switch (err) {
+        error.Break => return false,
+        error.Continue => {},
+        else => return err,
+    };
+    return true;
 }
 
 pub fn evalLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const loop = node.kind.loop;
 
-    var return_value: runtime.RuntimeValue = runtime.RuntimeValue.Void;
-
-    while (true) {
-        if (checkBreak())
-            break;
-
-        return_value = try self.evalNode(tree, loop.body, env);
-    }
-    return return_value;
+    while (try self.evalLoopBody(tree, loop.body, env)) {}
+    return .Void;
 }
 
 pub fn evalWhile(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const while_loop = node.kind.while_loop;
 
-    var condition_value = try self.evalNode(tree, while_loop.condition, env);
-    var condition_bool = isTruthy(condition_value);
-    var return_value: runtime.RuntimeValue = runtime.RuntimeValue.Void;
-
-    while (condition_bool) {
-        if (checkBreak())
-            break;
-
-        return_value = try self.evalNode(tree, while_loop.body, env);
-
-        condition_value = try self.evalNode(tree, while_loop.condition, env);
-        condition_bool = isTruthy(condition_value);
+    while (isTruthy(try self.evalNode(tree, while_loop.condition, env))) {
+        if (!try self.evalLoopBody(tree, while_loop.body, env)) break;
     }
-
-    return return_value;
+    return .Void;
 }
 
 pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
@@ -1203,7 +1195,6 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
     defer loop_env.deinit();
 
     try loop_env.define(for_loop_variable, .{ .Integer = 0 }, true);
-    var return_value: runtime.RuntimeValue = runtime.RuntimeValue.Void;
 
     if (iterable.kind == .binary_operator and iterable.kind.binary_operator.operator == .RANGE) {
         const start_value = try self.evalNode(tree, iterable.kind.binary_operator.left, env);
@@ -1227,22 +1218,13 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
 
         var i = start_value.Integer;
         const end = end_value.Integer;
-        try loop_env.set(for_loop_variable, .{ .Integer = i });
 
-        while (i < end) {
-            if (checkBreak())
-                break;
-
+        while (i < end) : (i += 1) {
             try loop_env.set(for_loop_variable, .{ .Integer = i });
-
-            // Evaluate the loop body.
-            return_value = try self.evalNode(tree, for_loop.body, &loop_env);
-
-            // Increment the loop variable.
-            i += 1;
+            if (!try self.evalLoopBody(tree, for_loop.body, &loop_env)) break;
         }
 
-        return return_value;
+        return .Void;
     }
 
     // If the iterable is not a range, it must be an array or a string.
@@ -1252,23 +1234,17 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
         .Array => |array| {
             const items = array.items;
             for (items) |item| {
-                if (checkBreak())
-                    break;
-
                 try loop_env.set(for_loop_variable, item);
-                return_value = try self.evalNode(tree, for_loop.body, &loop_env);
+                if (!try self.evalLoopBody(tree, for_loop.body, &loop_env)) break;
             }
         },
         .String => |string| {
             var buf: [1]u8 = undefined;
             for (string) |char| {
-                if (checkBreak())
-                    break;
-
                 buf[0] = char;
                 const char_str: []const u8 = &buf;
                 try loop_env.set(for_loop_variable, .{ .String = char_str });
-                return_value = try self.evalNode(tree, for_loop.body, &loop_env);
+                if (!try self.evalLoopBody(tree, for_loop.body, &loop_env)) break;
             }
         },
         else => return self.reportError(
@@ -1286,7 +1262,7 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
         ),
     }
 
-    return return_value;
+    return .Void;
 }
 
 pub fn evalInlineConditional(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
