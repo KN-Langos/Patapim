@@ -8,6 +8,30 @@ const ast = @import("../parse/ast.zig");
 const intrinsics = @import("intrinsics.zig");
 const runtime = @import("runtime.zig");
 
+// Evaluation is split by topic into `eval/`. These aliases keep `self.evalX(...)` working.
+const operators = @import("eval/operators.zig");
+const control_flow = @import("eval/control_flow.zig");
+const functions = @import("eval/functions.zig");
+const structs = @import("eval/structs.zig");
+const collections = @import("eval/collections.zig");
+pub const evalBinaryExpr = operators.evalBinaryExpr;
+pub const evalUnaryExpr = operators.evalUnaryExpr;
+pub const isTruthy = operators.isTruthy;
+pub const evalConditional = control_flow.evalConditional;
+pub const evalInlineConditional = control_flow.evalInlineConditional;
+pub const evalLoop = control_flow.evalLoop;
+pub const evalWhile = control_flow.evalWhile;
+pub const evalForLoop = control_flow.evalForLoop;
+pub const evalFunctionDefinition = functions.evalFunctionDefinition;
+pub const evalFunctionCall = functions.evalFunctionCall;
+pub const evalNativeFunctionDeclaration = functions.evalNativeFunctionDeclaration;
+pub const evalStructDeclaration = structs.evalStructDeclaration;
+pub const evalStructLiteral = structs.evalStructLiteral;
+pub const evalMemberAccess = structs.evalMemberAccess;
+pub const evalArrayLiteral = collections.evalArrayLiteral;
+pub const evalTuple = collections.evalTuple;
+pub const evalIndexedAccess = collections.evalIndexedAccess;
+
 source_id: []const u8,
 allocator: std.mem.Allocator,
 tree: *const ast.Tree,
@@ -71,21 +95,21 @@ pub fn deinit(self: *Self) void {
 }
 
 // Looks a name up in the scope chain, then among the built-in functions.
-fn lookup(env: *const runtime.Environment, name: []const u8) ?runtime.RuntimeValue {
+pub fn lookup(env: *const runtime.Environment, name: []const u8) ?runtime.RuntimeValue {
     if (env.get(name)) |value| return value;
     if (intrinsics.builtins.get(name)) |builtin| return .{ .IntrinsicFunction = builtin };
     return null;
 }
 
 // Creates a new scope. Pair it with `releaseEnv` when the scope ends.
-fn newEnv(self: *Self, parent: *runtime.Environment) Self.Error!*runtime.Environment {
+pub fn newEnv(self: *Self, parent: *runtime.Environment) Self.Error!*runtime.Environment {
     const env = try self.allocator.create(runtime.Environment);
     env.* = try runtime.Environment.init(self.allocator, parent, false);
     return env;
 }
 
 // Frees a scope created by `newEnv`, unless something captured it.
-fn releaseEnv(self: *Self, env: *runtime.Environment) void {
+pub fn releaseEnv(self: *Self, env: *runtime.Environment) void {
     if (!env.captured) self.destroyEnv(env);
 }
 
@@ -96,7 +120,7 @@ fn destroyEnv(self: *Self, env: *runtime.Environment) void {
 
 // Marks `env` and all of its parents as captured, so they outlive their scopes.
 // Ownership moves to `captured_envs`.
-fn markCaptured(self: *Self, env: *runtime.Environment) Self.Error!void {
+pub fn markCaptured(self: *Self, env: *runtime.Environment) Self.Error!void {
     var current: ?*runtime.Environment = env;
     while (current) |e| : (current = e.parent) {
         // Parents of a captured environment are already captured.
@@ -197,52 +221,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         },
         .array_literal => evalArrayLiteral(self, tree, node, env),
         .indexed_access => evalIndexedAccess(self, tree, node, env),
-        .member_access => {
-            const member_access = node.kind.member_access;
-            const member = try self.getNode(tree, member_access.member, common.Span{ .start = node_id, .end = node_id + 1 });
-
-            const target = try self.evalNode(tree, member_access.target, env);
-            env.this_context = target;
-            if (target == .Array) {
-                if (std.mem.eql(u8, member.kind.identifier, "len")) {
-                    return runtime.RuntimeValue{ .Integer = @intCast(target.Array.items.len) };
-                }
-                if (std.mem.eql(u8, member.kind.identifier, "push")) {
-                    return runtime.RuntimeValue{ .IntrinsicFunction = .{
-                        .ptr = intrinsics.arrayPush,
-                    } };
-                }
-            } else if (target == .Tuple and member.kind == .integer_literal) {
-                if (member.kind.integer_literal >= target.Tuple.len) {
-                    return self.report(.tuple_index_out_of_bounds, node.span, .{member.kind.integer_literal});
-                }
-
-                return target.Tuple[member.kind.integer_literal];
-            } else if (target == .Struct) {
-                const field = target.Struct.fields.get(member.kind.identifier);
-                if (field != null) return field.?;
-
-                const struct_type = if (target.Struct.type_name) |name| env.getType(name) else null;
-
-                if (struct_type != null) {
-                    const method = struct_type.?.methods.get(member.kind.identifier);
-                    if (method != null) {
-                        return runtime.RuntimeValue{
-                            .Function = runtime.FunctionValue{
-                                .parameters = method.?.parameters,
-                                .body_id = method.?.body_id,
-                                .environment = method.?.environment,
-                            },
-                        };
-                    }
-                }
-
-                return self.report(.unknown_field_or_method, node.span, .{ member.kind.identifier, target.Struct.type_name orelse "anonymous struct" });
-            }
-
-            const member_name = if (member.kind == .identifier) member.kind.identifier else "member";
-            return self.report(.member_access_on_non_struct, node.span, .{ member_name, @tagName(target) });
-        },
+        .member_access => self.evalMemberAccess(tree, node, env),
         .integer_literal => runtime.RuntimeValue{ .Integer = @intCast(node.kind.integer_literal) },
         .float_literal => runtime.RuntimeValue{ .Float = node.kind.float_literal },
         .boolean_literal => runtime.RuntimeValue{ .Boolean = node.kind.boolean_literal },
@@ -270,16 +249,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
             const value = lookup(env, name) orelse return self.report(.identifier_not_found, node.span, .{name});
             return value;
         },
-        .tuple => |tuple| {
-            const count = tuple.expressions.len;
-            const elements = try self.mem_alloc_arena.allocator().alloc(runtime.RuntimeValue, count);
-
-            for (tuple.expressions, 0..) |expr_id, i| {
-                elements[i] = try self.evalNode(tree, expr_id, env);
-            }
-
-            return runtime.RuntimeValue{ .Tuple = elements };
-        },
+        .tuple => self.evalTuple(tree, node, env),
         .variable => |variable| {
             // Evaluate the variable declaration.
             const value = try self.evalNode(tree, variable.expression, env);
@@ -298,29 +268,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
             try env.define(name, value, false);
             return value;
         },
-        .function_def => |function_def| {
-            // Evaluate the function definition.
-            const func_name = try self.getIdentifierName(tree, function_def.name);
-
-            const param_names = try self.mem_alloc_arena.allocator().alloc([]const u8, function_def.parameters.len);
-            for (function_def.parameters, 0..) |param, i| {
-                const param_node = tree.getNode(param).?;
-                const name = try self.getIdentifierName(tree, param_node.kind.parameter.name);
-                param_names[i] = name;
-            }
-
-            // Create a new function value. It keeps its defining scope alive.
-            try self.markCaptured(env);
-            const function_value = runtime.FunctionValue{
-                .parameters = param_names,
-                .body_id = function_def.body,
-                .environment = env,
-            };
-
-            // Define the function in the environment.
-            try env.define(func_name, .{ .Function = function_value }, true);
-            return .{ .Function = function_value };
-        },
+        .function_def => self.evalFunctionDefinition(tree, node, env),
         .native_function_decl => self.evalNativeFunctionDeclaration(tree, node, env),
         .function_call => return try self.evalFunctionCall(tree, node, env),
         .conditional => return try self.evalConditional(tree, node, env),
@@ -341,42 +289,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         },
         .inline_conditional => return try self.evalInlineConditional(tree, node, env),
         .struct_decl => return try self.evalStructDeclaration(tree, node, env),
-        .struct_literal => |struct_literal| {
-            // `null` for an anonymous struct literal (`#{ ... }`), which accepts any fields.
-            var type_name: ?[]const u8 = null;
-            var struct_type: ?runtime.StructType = null;
-            if (struct_literal.target) |target| {
-                const type_name_node = try self.getNode(tree, target, node.span);
-                const name = try self.getIdentifierName(tree, type_name_node.kind.variable_ref);
-                struct_type = env.getType(name) orelse return self.report(.unknown_struct_type, type_name_node.span, .{name});
-                type_name = name;
-            }
-
-            var fields = std.StringHashMap(runtime.RuntimeValue).init(self.mem_alloc_arena.allocator());
-
-            for (struct_literal.fields) |field_id| {
-                const field_node = try self.getNode(tree, field_id, node.span);
-                const field_name = try self.getIdentifierName(tree, field_node.kind.field_def.name);
-
-                if (struct_type) |st| if (!st.hasField(field_name)) {
-                    return self.report(.unknown_struct_field, field_node.span, .{ field_name, type_name.? });
-                };
-
-                const field_value = try self.evalNode(tree, field_node.kind.field_def.value, env);
-
-                // Add the field to the struct value.
-                try fields.put(field_name, field_value);
-            }
-
-            const struct_value = runtime.RuntimeValue{
-                .Struct = runtime.StructValue{
-                    .type_name = type_name,
-                    .fields = fields,
-                },
-            };
-
-            return struct_value;
-        },
+        .struct_literal => self.evalStructLiteral(tree, node, env),
         else => {
             LOG.warn("Unsupported node type: {s}", .{@tagName(node.kind)});
 
@@ -447,485 +360,9 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
     return value;
 }
 
-pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
-    const binary_expr = node.kind.binary_operator;
-    const left_value = try self.evalNode(tree, binary_expr.left, env);
-    const right_value = try self.evalNode(tree, binary_expr.right, env);
-
-    // The operator code returns bare errors; turn them into diagnostics here, in one place.
-    return self.applyBinaryOperator(node, left_value, right_value) catch |err| switch (err) {
-        error.InvalidTypeForBinaryOperation => self.report(.invalid_binary_operands, node.span, .{
-            binary_expr.operator.symbol(),
-            @tagName(left_value),
-            @tagName(right_value),
-        }),
-        error.DivisionByZero => self.report(.division_by_zero, node.span, .{}),
-        else => err,
-    };
-}
-
-fn applyBinaryOperator(self: *Self, node: ast.Node, left: runtime.RuntimeValue, right: runtime.RuntimeValue) Self.Error!runtime.RuntimeValue {
-    const op = node.kind.binary_operator.operator;
-    switch (op) {
-        .ADD => if (left == .String) {
-            const alloc = self.mem_alloc_arena.allocator();
-            return .{ .String = switch (right) {
-                .String => |rs| try std.mem.concat(alloc, u8, &.{ left.String, rs }),
-                .Integer => |ri| try std.fmt.allocPrint(alloc, "{s}{d}", .{ left.String, ri }),
-                .Float => |rf| try std.fmt.allocPrint(alloc, "{s}{d}", .{ left.String, rf }),
-                else => return error.InvalidTypeForBinaryOperation,
-            } };
-        },
-        .EQ_EQ, .NOT_EQ => if (left == .Boolean or left == .String) {
-            if (std.meta.activeTag(left) != std.meta.activeTag(right)) return error.InvalidTypeForBinaryOperation;
-            const equal = if (left == .Boolean) left.Boolean == right.Boolean else std.mem.eql(u8, left.String, right.String);
-            return .{ .Boolean = equal == (op == .EQ_EQ) };
-        },
-        .LOGICAL_AND, .LOGICAL_OR => {
-            if (left != .Boolean or right != .Boolean) return error.InvalidTypeForBinaryOperation;
-            return .{ .Boolean = if (op == .LOGICAL_AND) left.Boolean and right.Boolean else left.Boolean or right.Boolean };
-        },
-        .BITSHIFT_LEFT, .BITSHIFT_RIGHT => {
-            if (left != .Integer or right != .Integer) return error.InvalidTypeForBinaryOperation;
-            // Only the lowest 6 bits of the shift amount are used (#109).
-            const shift: u6 = @truncate(@as(u64, @bitCast(right.Integer)));
-            return .{ .Integer = if (op == .BITSHIFT_LEFT) left.Integer << shift else left.Integer >> shift };
-        },
-        .BITWISE_AND, .BITWISE_OR, .BITWISE_XOR => {
-            const l = try bitwiseOperand(left);
-            const r = try bitwiseOperand(right);
-            return .{ .Integer = switch (op) {
-                .BITWISE_AND => l & r,
-                .BITWISE_OR => l | r,
-                else => l ^ r,
-            } };
-        },
-        .SUBTRACT, .MULTIPLY, .DIVIDE, .MODULO, .LESS_THAN, .LESS_EQUAL, .GREATER_THAN, .GREATER_EQUAL => {},
-        // RANGE: This is a placeholder for range operator.
-        else => return self.report(.unsupported_binary_operator, node.span, .{@tagName(op)}),
-    }
-
-    // Numeric operators. An Integer is promoted to Float if the other operand is a Float.
-    return switch (left) {
-        .Integer => |l| switch (right) {
-            .Integer => |r| integerOperator(op, l, r),
-            .Float => |r| floatOperator(op, @floatFromInt(l), r),
-            else => error.InvalidTypeForBinaryOperation,
-        },
-        .Float => |l| switch (right) {
-            .Integer => |r| floatOperator(op, l, @floatFromInt(r)),
-            .Float => |r| floatOperator(op, l, r),
-            else => error.InvalidTypeForBinaryOperation,
-        },
-        else => error.InvalidTypeForBinaryOperation,
-    };
-}
-
-fn compareOperator(op: ast.Operator) ?std.math.CompareOperator {
-    return switch (op) {
-        .EQ_EQ => .eq,
-        .NOT_EQ => .neq,
-        .LESS_THAN => .lt,
-        .LESS_EQUAL => .lte,
-        .GREATER_THAN => .gt,
-        .GREATER_EQUAL => .gte,
-        else => null,
-    };
-}
-
-// Integer arithmetic wraps around on overflow (#109).
-fn integerOperator(op: ast.Operator, l: i64, r: i64) Self.Error!runtime.RuntimeValue {
-    if (compareOperator(op)) |cmp| return .{ .Boolean = std.math.compare(l, cmp, r) };
-    if ((op == .DIVIDE or op == .MODULO) and r == 0) return error.DivisionByZero;
-    return .{ .Integer = switch (op) {
-        .ADD => l +% r,
-        .SUBTRACT => l -% r,
-        .MULTIPLY => l *% r,
-        // Dividing the minimum integer by -1 overflows, so -1 is handled separately.
-        .DIVIDE => if (r == -1) 0 -% l else @divTrunc(l, r),
-        .MODULO => if (r == -1) 0 else @rem(l, r),
-        else => unreachable, // Other operators are handled in `applyBinaryOperator`.
-    } };
-}
-
-fn floatOperator(op: ast.Operator, l: f64, r: f64) Self.Error!runtime.RuntimeValue {
-    if (compareOperator(op)) |cmp| return .{ .Boolean = std.math.compare(l, cmp, r) };
-    if ((op == .DIVIDE or op == .MODULO) and r == 0) return error.DivisionByZero;
-    return .{ .Float = switch (op) {
-        .ADD => l + r,
-        .SUBTRACT => l - r,
-        .MULTIPLY => l * r,
-        .DIVIDE => l / r,
-        .MODULO => @rem(l, r),
-        else => unreachable, // Other operators are handled in `applyBinaryOperator`.
-    } };
-}
-
-// Bitwise operators accept Integers and truncated Floats.
-fn bitwiseOperand(value: runtime.RuntimeValue) Self.Error!i64 {
-    return switch (value) {
-        .Integer => |i| i,
-        .Float => |f| @intFromFloat(f),
-        else => error.InvalidTypeForBinaryOperation,
-    };
-}
-
-pub fn evalUnaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
-    const unary_expr = node.kind.unary_operator;
-    const operand_value = try self.evalNode(tree, unary_expr.operand, env);
-
-    return self.applyUnaryOperator(node, operand_value) catch |err| switch (err) {
-        error.InvalidTypeForBinaryOperation => self.report(.invalid_unary_operand, node.span, .{
-            unary_expr.operator.symbol(),
-            @tagName(operand_value),
-        }),
-        else => err,
-    };
-}
-
-fn applyUnaryOperator(self: *Self, node: ast.Node, operand_value: runtime.RuntimeValue) Self.Error!runtime.RuntimeValue {
-    const unary_expr = node.kind.unary_operator;
-    return switch (unary_expr.operator) {
-        .NOT => blk: {
-            const operand_bool = switch (operand_value) {
-                .Boolean => |b| b,
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            break :blk .{ .Boolean = !operand_bool };
-        },
-        .BITWISE_NOT => .{ .Integer = ~try bitwiseOperand(operand_value) },
-        .SUBTRACT => switch (operand_value) {
-            .Integer => |i| .{ .Integer = 0 -% i },
-            .Float => |f| .{ .Float = -f },
-            else => return error.InvalidTypeForBinaryOperation,
-        },
-        // INCREMENT: This is a placeholder for increment operator.
-        // DECREMENT: This is a placeholder for decrement operator.
-        else => return self.report(.unsupported_unary_operator, node.span, .{@tagName(unary_expr.operator)}),
-    };
-}
-
-// Evaluates a struct declaration.
-pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    const struct_decl = node.kind.struct_decl;
-
-    const struct_name = try self.getIdentifierName(tree, struct_decl.name);
-
-    // Structure that stores fields names init
-    const field_names = try self.mem_alloc_arena.allocator().alloc([]const u8, struct_decl.fields.len);
-
-    for (struct_decl.fields, 0..) |field_id, i| {
-        const field_name = try self.getIdentifierName(tree, field_id);
-        field_names[i] = field_name;
-    }
-
-    var functions = std.StringHashMap(runtime.FunctionValue).init(self.mem_alloc_arena.allocator());
-    // Methods keep this environment (and the scope the struct is declared in) alive.
-    const struct_env = try self.newEnv(env);
-    try self.markCaptured(struct_env);
-
-    for (struct_decl.decls) |decl_id| {
-        const decl = try self.getNode(tree, decl_id, node.span);
-        const decl_node = switch (decl.kind) {
-            .function_def => |function_def| function_def,
-            else => return self.report(.unsupported_node, decl.span, .{@tagName(decl.kind)}),
-        };
-
-        const func_name = try self.getIdentifierName(tree, decl_node.name);
-
-        const param_names = try self.mem_alloc_arena.allocator().alloc([]const u8, decl_node.parameters.len);
-        for (decl_node.parameters, 0..) |param, i| {
-            const param_node = tree.getNode(param).?;
-            const name = try self.getIdentifierName(tree, param_node.kind.parameter.name);
-            param_names[i] = name;
-        }
-
-        // Create a new function value.
-        const function_value = runtime.FunctionValue{
-            .parameters = param_names,
-            .body_id = decl_node.body,
-            .environment = struct_env,
-        };
-
-        try functions.put(func_name, function_value);
-    }
-
-    // Create a new struct value.
-    const struct_value = runtime.StructType{
-        .name = struct_name,
-        .fields = field_names,
-        .methods = functions,
-        .environment = struct_env,
-    };
-
-    try env.declareType(struct_name, struct_value);
-
-    return runtime.RuntimeValue.Void;
-}
-
-// Evaluates a native function declaration.
-// It loads the native function from a shared library and registers it in the environment.
-pub fn evalNativeFunctionDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    const native_function_decl = node.kind.native_function_decl;
-
-    // Evaluate the native function declaration.
-    const func_name = try self.getIdentifierName(tree, native_function_decl.name);
-    const parsed_abi = try parseAbiString(tree, native_function_decl.abi.?);
-
-    var library = try std.DynLib.open(parsed_abi.lib);
-
-    const symbol_name = if (parsed_abi.sym) |sym| sym else func_name;
-
-    const symbol_name_with_null = try std.mem.concat(self.allocator, u8, &[_][]const u8{ symbol_name, "\x00" });
-    defer self.allocator.free(symbol_name_with_null);
-
-    const fn_ptr = library.lookup(*const fn ([*]const runtime.RuntimeValue, usize, *runtime.RuntimeValue) callconv(.C) void, symbol_name_with_null[0 .. symbol_name_with_null.len - 1 :0]) orelse return self.report(.native_function_load_failed, node.span, .{ symbol_name, parsed_abi.lib });
-
-    const params = try self.mem_alloc_arena.allocator().alloc(runtime.NativeFunctionValue.Arg, native_function_decl.parameters.len);
-    for (native_function_decl.parameters, 0..) |param, i| {
-        const param_node = tree.getNode(param).?;
-        const name = try self.getIdentifierName(tree, param_node.kind.native_parameter.name);
-        params[i] = .{ .name = name, .type = param_node.kind.native_parameter.type };
-    }
-
-    const native_function_value = runtime.NativeFunctionValue{
-        .name = func_name,
-        .parameters = params,
-        .fn_ptr = fn_ptr,
-    };
-
-    try env.define(func_name, .{ .NativeFunction = native_function_value }, false);
-    return .{ .NativeFunction = native_function_value };
-}
-
-pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    const func_call = node.kind.function_call;
-    const func_value = try self.evalNode(tree, func_call.target, env);
-    var result: runtime.RuntimeValue = .Void;
-
-    switch (func_value) {
-        .Function => |fun| {
-            if (fun.parameters.len != func_call.arguments.len) {
-                return self.report(.argument_count_mismatch, node.span, .{ fun.parameters.len, func_call.arguments.len });
-            }
-
-            const func_env = try self.newEnv(fun.environment);
-            defer self.releaseEnv(func_env);
-
-            for (fun.parameters, 0..) |param_name, i| {
-                const arg = try self.evalNode(tree, func_call.arguments[i], env);
-                try func_env.define(param_name, arg, true);
-            }
-            if (env.this_context) |this|
-                try func_env.define("this", this, false);
-
-            // Loops of the caller don't enclose the function body.
-            const caller_loop_depth = self.loop_depth;
-            self.loop_depth = 0;
-            defer self.loop_depth = caller_loop_depth;
-
-            _ = self.evalNode(tree, fun.body_id, func_env) catch |err| switch (err) {
-                error.Return => result = self.return_value,
-                else => return err,
-            };
-        },
-
-        .IntrinsicFunction => |fun| {
-            var args = try self.allocator.alloc(runtime.RuntimeValue, func_call.arguments.len);
-            defer self.allocator.free(args);
-
-            for (0..func_call.arguments.len) |i| {
-                const arg = try self.evalNode(tree, func_call.arguments[i], env);
-                args[i] = arg;
-            }
-
-            result = try fun.ptr(env.this_context, args, self);
-        },
-
-        .NativeFunction => |native_fn| {
-            // Prepare the arguments for the native function.
-            const args = try self.allocator.alloc(runtime.RuntimeValue, func_call.arguments.len);
-            defer self.allocator.free(args);
-
-            if (func_call.arguments.len != native_fn.parameters.len) {
-                return self.report(.argument_count_mismatch, node.span, .{ native_fn.parameters.len, func_call.arguments.len });
-            }
-
-            for (func_call.arguments, 0..) |arg_id, i| {
-                args[i] = try self.evalNode(tree, arg_id, env);
-                const runtime_type: ast.Type = switch (args[i]) {
-                    .Integer => .Int,
-                    .Float => .Float,
-                    .String => .String,
-                    .Boolean => .Bool,
-                    .Array => .Array,
-                    .Function => .Function,
-                    .NativeFunction => .Function,
-                    .IntrinsicFunction => .Function,
-                    .Tuple => .Tuple,
-                    .Struct => .Struct,
-                    .Void => .Unknown,
-                };
-
-                if (native_fn.parameters[i].type != .Unknown and native_fn.parameters[i].type != runtime_type) {
-                    return self.report(.native_argument_type_mismatch, node.span, .{ i, @tagName(native_fn.parameters[i].type), @tagName(runtime_type) });
-                }
-            }
-
-            // Call the native function.
-            native_fn.fn_ptr(args.ptr, args.len, &result);
-        },
-
-        else => return self.report(.not_callable, node.span, .{}),
-    }
-
-    env.this_context = result;
-    return result;
-}
-
-pub fn evalConditional(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    const conditional = node.kind.conditional;
-
-    // If there's no condition, it's an unconditional else block.
-    if (conditional.condition == null) {
-        return try self.evalNode(tree, conditional.body, env);
-    }
-
-    // Evaluate the condition expression.
-    const condition_value = try self.evalNode(tree, conditional.condition.?, env);
-    const condition_bool = isTruthy(condition_value);
-
-    // If the condition is true, evaluate the 'then' block.
-    if (condition_bool) {
-        return try self.evalNode(tree, conditional.body, env);
-    } else if (conditional.else_conditional != null) {
-        // If there is an 'else' block, evaluate it.
-        return try self.evalNode(tree, conditional.else_conditional.?, env);
-    }
-
-    // If there is no 'else if' or 'else' block, return Void.
-    return runtime.RuntimeValue.Void;
-}
-
-// Evaluates one iteration of a loop body.
-// Returns false if the loop should stop because of `break`.
-// `continue` just ends the iteration; `return` and other errors propagate.
-fn evalLoopBody(self: *Self, tree: *const ast.Tree, body: usize, env: *runtime.Environment) Self.Error!bool {
-    self.loop_depth += 1;
-    defer self.loop_depth -= 1;
-
-    _ = self.evalNode(tree, body, env) catch |err| switch (err) {
-        error.Break => return false,
-        error.Continue => {},
-        else => return err,
-    };
-    return true;
-}
-
-pub fn evalLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    const loop = node.kind.loop;
-
-    while (try self.evalLoopBody(tree, loop.body, env)) {}
-    return .Void;
-}
-
-pub fn evalWhile(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    const while_loop = node.kind.while_loop;
-
-    while (isTruthy(try self.evalNode(tree, while_loop.condition, env))) {
-        if (!try self.evalLoopBody(tree, while_loop.body, env)) break;
-    }
-    return .Void;
-}
-
-pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    const for_loop = node.kind.for_loop;
-    const for_loop_variable = try self.getIdentifierName(tree, for_loop.binding);
-
-    const iterable = try self.getNode(tree, for_loop.iterable, node.span);
-
-    const loop_env = try self.newEnv(env);
-    defer self.releaseEnv(loop_env);
-
-    try loop_env.define(for_loop_variable, .{ .Integer = 0 }, true);
-
-    if (iterable.kind == .binary_operator and iterable.kind.binary_operator.operator == .RANGE) {
-        const start_value = try self.evalNode(tree, iterable.kind.binary_operator.left, env);
-        const end_value = try self.evalNode(tree, iterable.kind.binary_operator.right, env);
-
-        if (start_value != .Integer or end_value != .Integer) {
-            return self.report(.range_bounds_not_integers, iterable.span, .{ @tagName(start_value), @tagName(end_value) });
-        }
-
-        var i = start_value.Integer;
-        const end = end_value.Integer;
-
-        while (i < end) : (i += 1) {
-            try loop_env.set(for_loop_variable, .{ .Integer = i });
-            if (!try self.evalLoopBody(tree, for_loop.body, loop_env)) break;
-        }
-
-        return .Void;
-    }
-
-    // If the iterable is not a range, it must be an array or a string.
-    const iterable_value = try self.evalNode(tree, for_loop.iterable, env);
-
-    switch (iterable_value) {
-        .Array => |array| {
-            const items = array.items;
-            for (items) |item| {
-                try loop_env.set(for_loop_variable, item);
-                if (!try self.evalLoopBody(tree, for_loop.body, loop_env)) break;
-            }
-        },
-        .String => |string| {
-            // Each character is a slice of the string itself, so it lives as long as the string.
-            for (0..string.len) |i| {
-                try loop_env.set(for_loop_variable, .{ .String = string[i .. i + 1] });
-                if (!try self.evalLoopBody(tree, for_loop.body, loop_env)) break;
-            }
-        },
-        else => return self.report(.invalid_for_iterable, iterable.span, .{@tagName(iterable_value)}),
-    }
-
-    return .Void;
-}
-
-pub fn evalInlineConditional(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    const inline_conditional = node.kind.inline_conditional;
-
-    // Evaluate the condition expression.
-    const condition_value = try self.evalNode(tree, inline_conditional.condition, env);
-    const condition_bool = isTruthy(condition_value);
-
-    // If the condition is true, evaluate the 'then' expression.
-    if (condition_bool) {
-        return try self.evalNode(tree, inline_conditional.then_expr, env);
-    }
-
-    // If the condition is false, evaluate the 'else' expression.
-    return try self.evalNode(tree, inline_conditional.else_expr, env);
-}
-
-// Checks if a runtime value is truthy.
-// This function is used to determine the truthiness of a value in conditional expressions.
-// It returns true for non-zero integers, non-zero floats, non-empty strings, and true boolean values.
-// All other values are considered falsey.
-fn isTruthy(value: runtime.RuntimeValue) bool {
-    return switch (value) {
-        .Boolean => |b| b,
-        .Integer => |i| i != 0,
-        .Float => |f| f != 0.0,
-        .String => |s| s.len != 0,
-        .Array => |a| a.items.len != 0,
-        else => false, // Other types are considered falsey.
-    };
-}
-
 // Gets the identifier name from the AST tree for a given node ID.
 // This function retrieves the identifier node and checks if it is of the correct type.
-fn getIdentifierName(self: *Self, tree: *const ast.Tree, node_id: usize) Self.Error![]const u8 {
+pub fn getIdentifierName(self: *Self, tree: *const ast.Tree, node_id: usize) Self.Error![]const u8 {
     const identifier_node = tree.getNode(node_id) orelse return self.report(.identifier_node_not_found, common.Span{ .start = node_id, .end = node_id + 1 }, .{node_id});
 
     const identifier = switch (identifier_node.kind) {
@@ -936,82 +373,7 @@ fn getIdentifierName(self: *Self, tree: *const ast.Tree, node_id: usize) Self.Er
     return identifier;
 }
 
-pub fn evalArrayLiteral(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    const array_literal = node.kind.array_literal;
-
-    // Arrays live for the whole run, as they may outlive this scope.
-    const alloc = self.mem_alloc_arena.allocator();
-    var return_array = try alloc.create(std.ArrayList(runtime.RuntimeValue));
-    return_array.* = .init(alloc);
-
-    for (array_literal.elements) |element| {
-        try return_array.append(try evalNode(self, tree, element, env));
-    }
-
-    if (array_literal.spread == null) {
-        return runtime.RuntimeValue{
-            .Array = return_array,
-        };
-    }
-
-    return self.report(.unsupported_node, node.span, .{@tagName(node.kind)});
-}
-
-pub fn evalIndexedAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    const index_access = node.kind.indexed_access;
-    const index = try evalNode(self, tree, index_access.index, env);
-    const target = try evalNode(self, tree, index_access.target, env);
-
-    if (target != .Array) {
-        return self.report(.not_indexable, node.span, .{@tagName(target)});
-    }
-    if (index != .Integer) {
-        return self.report(.index_not_integer, node.span, .{@tagName(index)});
-    }
-
-    if (index.Integer < 0 or index.Integer >= target.Array.items.len) {
-        return self.report(.index_out_of_bounds, node.span, .{index.Integer});
-    }
-
-    const usize_index: usize = @intCast(index.Integer);
-
-    const value = target.Array.items[usize_index];
-    env.this_context = value;
-    return value;
-}
-
-const AbiParts = struct {
-    lib: []const u8,
-    sym: ?[]const u8,
-};
-
-fn parseAbiString(tree: *const ast.Tree, abi: usize) Self.Error!AbiParts {
-    const abi_node = tree.getNode(abi) orelse return error.InvalidNodeId;
-
-    const abi_str = switch (abi_node.kind) {
-        .string_literal => |s| s,
-        else => return error.UnsupportedNodeType,
-    };
-
-    const last_slash = std.mem.lastIndexOfScalar(u8, abi_str, '/');
-    const last_dot = std.mem.lastIndexOfScalar(u8, abi_str, '.');
-
-    // Check if it's in form of path/to/lib.so/symbol
-    if (last_slash) |i| {
-        if (last_dot) |dot| {
-            if (dot < i) {
-                const lib = abi_str[0..i];
-                const sym = abi_str[i + 1 ..];
-                return AbiParts{ .lib = lib, .sym = sym };
-            }
-        }
-    }
-
-    // fallback: path is just a library with no symbol
-    return AbiParts{ .lib = abi_str, .sym = null };
-}
-
-fn getNode(self: *Self, tree: *const ast.Tree, node_id: usize, span: common.Span) Self.Error!ast.Node {
+pub fn getNode(self: *Self, tree: *const ast.Tree, node_id: usize, span: common.Span) Self.Error!ast.Node {
     const node_value = tree.getNode(node_id) orelse return self.report(.node_not_found, span, .{node_id});
 
     return node_value;

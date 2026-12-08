@@ -121,7 +121,6 @@ const test_cases = [_]TestCase{
     // Top-level `return` ends the program.
     .{ .src = "brr a = 1; return; a = 2;", .expect = &.{.{ "a", "1" }} },
 
-
     // Values outliving the scope that created them.
     // Arrays returned from a function (#98).
     .{ .src = "fn mk() { brr q = []; for (i in 0..300) { q.push(i); } return q; } brr a = mk(); brr b = []; for (i in 0..300) { b.push(7); } brr x = a[299];", .expect = &.{.{ "x", "299" }} },

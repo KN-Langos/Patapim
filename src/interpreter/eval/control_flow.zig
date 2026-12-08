@@ -1,0 +1,130 @@
+//! Conditionals and loops.
+
+const ast = @import("../../parse/ast.zig");
+const Self = @import("../Interpreter.zig");
+const runtime = @import("../runtime.zig");
+
+pub fn evalConditional(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const conditional = node.kind.conditional;
+
+    // If there's no condition, it's an unconditional else block.
+    if (conditional.condition == null) {
+        return try self.evalNode(tree, conditional.body, env);
+    }
+
+    // Evaluate the condition expression.
+    const condition_value = try self.evalNode(tree, conditional.condition.?, env);
+    const condition_bool = Self.isTruthy(condition_value);
+
+    // If the condition is true, evaluate the 'then' block.
+    if (condition_bool) {
+        return try self.evalNode(tree, conditional.body, env);
+    } else if (conditional.else_conditional != null) {
+        // If there is an 'else' block, evaluate it.
+        return try self.evalNode(tree, conditional.else_conditional.?, env);
+    }
+
+    // If there is no 'else if' or 'else' block, return Void.
+    return runtime.RuntimeValue.Void;
+}
+
+pub fn evalInlineConditional(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const inline_conditional = node.kind.inline_conditional;
+
+    // Evaluate the condition expression.
+    const condition_value = try self.evalNode(tree, inline_conditional.condition, env);
+    const condition_bool = Self.isTruthy(condition_value);
+
+    // If the condition is true, evaluate the 'then' expression.
+    if (condition_bool) {
+        return try self.evalNode(tree, inline_conditional.then_expr, env);
+    }
+
+    // If the condition is false, evaluate the 'else' expression.
+    return try self.evalNode(tree, inline_conditional.else_expr, env);
+}
+
+// Evaluates one iteration of a loop body.
+// Returns false if the loop should stop because of `break`.
+// `continue` just ends the iteration; `return` and other errors propagate.
+fn evalLoopBody(self: *Self, tree: *const ast.Tree, body: usize, env: *runtime.Environment) Self.Error!bool {
+    self.loop_depth += 1;
+    defer self.loop_depth -= 1;
+
+    _ = self.evalNode(tree, body, env) catch |err| switch (err) {
+        error.Break => return false,
+        error.Continue => {},
+        else => return err,
+    };
+    return true;
+}
+
+pub fn evalLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const loop = node.kind.loop;
+
+    while (try evalLoopBody(self, tree, loop.body, env)) {}
+    return .Void;
+}
+
+pub fn evalWhile(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const while_loop = node.kind.while_loop;
+
+    while (Self.isTruthy(try self.evalNode(tree, while_loop.condition, env))) {
+        if (!try evalLoopBody(self, tree, while_loop.body, env)) break;
+    }
+    return .Void;
+}
+
+pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const for_loop = node.kind.for_loop;
+    const for_loop_variable = try self.getIdentifierName(tree, for_loop.binding);
+
+    const iterable = try self.getNode(tree, for_loop.iterable, node.span);
+
+    const loop_env = try self.newEnv(env);
+    defer self.releaseEnv(loop_env);
+
+    try loop_env.define(for_loop_variable, .{ .Integer = 0 }, true);
+
+    if (iterable.kind == .binary_operator and iterable.kind.binary_operator.operator == .RANGE) {
+        const start_value = try self.evalNode(tree, iterable.kind.binary_operator.left, env);
+        const end_value = try self.evalNode(tree, iterable.kind.binary_operator.right, env);
+
+        if (start_value != .Integer or end_value != .Integer) {
+            return self.report(.range_bounds_not_integers, iterable.span, .{ @tagName(start_value), @tagName(end_value) });
+        }
+
+        var i = start_value.Integer;
+        const end = end_value.Integer;
+
+        while (i < end) : (i += 1) {
+            try loop_env.set(for_loop_variable, .{ .Integer = i });
+            if (!try evalLoopBody(self, tree, for_loop.body, loop_env)) break;
+        }
+
+        return .Void;
+    }
+
+    // If the iterable is not a range, it must be an array or a string.
+    const iterable_value = try self.evalNode(tree, for_loop.iterable, env);
+
+    switch (iterable_value) {
+        .Array => |array| {
+            const items = array.items;
+            for (items) |item| {
+                try loop_env.set(for_loop_variable, item);
+                if (!try evalLoopBody(self, tree, for_loop.body, loop_env)) break;
+            }
+        },
+        .String => |string| {
+            // Each character is a slice of the string itself, so it lives as long as the string.
+            for (0..string.len) |i| {
+                try loop_env.set(for_loop_variable, .{ .String = string[i .. i + 1] });
+                if (!try evalLoopBody(self, tree, for_loop.body, loop_env)) break;
+            }
+        },
+        else => return self.report(.invalid_for_iterable, iterable.span, .{@tagName(iterable_value)}),
+    }
+
+    return .Void;
+}
