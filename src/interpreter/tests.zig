@@ -77,6 +77,20 @@ const test_cases = [_]TestCase{
     // Top-level `return` ends the program.
     .{ .src = "brr a = 1; return; a = 2;", .expect = &.{.{ "a", "1" }} },
 
+
+    // Values outliving the scope that created them.
+    // Arrays returned from a function (#98).
+    .{ .src = "fn mk() { brr q = []; for (i in 0..300) { q.push(i); } return q; } brr a = mk(); brr b = []; for (i in 0..300) { b.push(7); } brr x = a[299];", .expect = &.{.{ "x", "299" }} },
+    .{ .src = "brr a = []; if (true) { brr inner = [1, 2]; a.push(inner); } brr junk = [9, 9, 9]; brr x = a[0][1];", .expect = &.{.{ "x", "2" }} },
+    // Functions keep their defining scope alive (#99).
+    .{ .src = "fn mk() { brr k = 5; fn inner() { return k; } return inner; } brr f = mk(); brr junk = [1, 2, 3, 4, 5, 6, 7, 8]; brr r = f();", .expect = &.{.{ "r", "5" }} },
+    .{ .src = "fn mk() { brr n = 0; fn inc() { n += 1; return n; } return inc; } brr c = mk(); c(); c(); brr r = c();", .expect = &.{.{ "r", "3" }} },
+    .{ .src = "brr fs = []; for (i in 0..3) { brr v = i * 10; fn get() { return v; } fs.push(get); } brr r = fs[1]();", .expect = &.{.{ "r", "10" }} },
+    // Each character of a string loop is its own value (#106).
+    .{ .src = "brr a = []; for (c in \"abc\") { a.push(c); }", .expect = &.{.{ "a", "[a,b,c]" }} },
+    // Scopes that nothing captured are still freed (checked by the leak-detecting test allocator).
+    .{ .src = "fn sq(x) { return x * x; } brr s = 0; for (i in 0..1000) { if (true) { s += sq(i); } }", .expect = &.{.{ "s", "332833500" }} },
+
     // Tuples.
     .{ .src = "brr t = (1, \"two\", 3); brr x = t.1;", .expect = &.{ .{ "t", "(1, two, 3)" }, .{ "x", "two" } } },
 
