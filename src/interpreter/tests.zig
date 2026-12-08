@@ -75,6 +75,8 @@ const test_cases = [_]TestCase{
     .{ .src = "brr a = [[1], [2, 3]]; a[0].push(4); a.push([5]); brr x = a[1][1];", .expect = &.{ .{ "a", "[[1,4],[2,3],[5]]" }, .{ "x", "3" } } },
     .{ .src = "brr a = [1]; brr x = a[-1];", .err = error.IndexOutOfBounds, .code = "I011" },
     .{ .src = "brr a = [1]; brr x = a[true];", .err = error.IndexNotAnInteger, .code = "I012" },
+    // Empty arrays print correctly (#107).
+    .{ .src = "brr a = []; brr b = [[], [1]];", .expect = &.{ .{ "a", "[]" }, .{ "b", "[[],[1]]" } } },
     // Index equal to the length is out of bounds (#101).
     .{ .src = "brr a = [1, 2, 3]; brr x = a[3];", .err = error.IndexOutOfBounds, .code = "I011" },
     .{ .src = "brr a = [1, 2, 3]; a[3] = 4;", .err = error.IndexOutOfBounds, .code = "I011" },

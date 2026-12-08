@@ -46,14 +46,10 @@ pub const RuntimeValue = union(enum) {
                     const element_string = try toString(element, allocator);
                     defer allocator.free(element_string);
 
+                    if (index != 0) try string.append(',');
                     try string.appendSlice(element_string);
-
-                    if (index != self.Array.items.len - 1) {
-                        try string.append(',');
-                    } else {
-                        try string.append(']');
-                    }
                 }
+                try string.append(']');
                 return string.toOwnedSlice();
             },
             .Tuple => |tuple| {
