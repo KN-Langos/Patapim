@@ -140,10 +140,31 @@ pub const FunctionValue = struct {
     this_mutable: bool = true,
 };
 
+// The values native functions receive and return (#190). It has a fixed C layout, so native
+// libraries written in C or Zig can declare it, and it doesn't change with `RuntimeValue`.
+pub const NativeValue = extern struct {
+    tag: Tag,
+    payload: Payload,
+
+    // Non-exhaustive: an unknown tag returned by a library is reported, not undefined behaviour.
+    pub const Tag = enum(u32) { null = 0, integer = 1, float = 2, boolean = 3, string = 4, _ };
+    pub const Payload = extern union {
+        integer: i64,
+        float: f64,
+        boolean: bool,
+        string: extern struct { ptr: [*]const u8, len: usize },
+    };
+
+    pub const @"null": NativeValue = .{ .tag = .null, .payload = .{ .integer = 0 } };
+};
+
+// The signature of a native function: arguments, their count, and where to write the result.
+pub const NativeFn = *const fn ([*]const NativeValue, usize, *NativeValue) callconv(.C) void;
+
 pub const NativeFunctionValue = struct {
     name: []const u8, // The name of the native function.
     parameters: []const Arg, // The parameters of the native function.
-    fn_ptr: *const fn ([*]const RuntimeValue, usize, *RuntimeValue) callconv(.C) void,
+    fn_ptr: NativeFn,
 
     pub const Arg = struct {
         name: []const u8,
