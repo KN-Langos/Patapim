@@ -29,11 +29,16 @@ const test_cases = [_]TestCase{
 
     // Arithmetic and operators.
     .{ .src = "brr a = 2 + 3 * 4; brr b = (2 + 3) * 4; brr c = 7 / 2; brr d = 7 % 3; brr e = 10 - 2 - 3;", .expect = &.{ .{ "a", "14" }, .{ "b", "20" }, .{ "c", "3" }, .{ "d", "1" }, .{ "e", "5" } } },
-    // Floats compared in-language, as float formatting is not final (#117).
+    // Mixed integer and float arithmetic.
     .{ .src = "brr a = 1 + 0.5 == 1.5; brr b = 2 * 1.5 == 3;", .expect = &.{ .{ "a", "true" }, .{ "b", "true" } } },
     // Division with a float operand doesn't truncate (#104); integer division still does.
     .{ .src = "brr a = 7.0 / 2.0; brr b = 7 / 2.0; brr c = 7.0 / 2; brr d = -7 / 2;", .expect = &.{ .{ "a", "3.5" }, .{ "b", "3.5" }, .{ "c", "3.5" }, .{ "d", "-3" } } },
     .{ .src = "brr a = 1.0 / 0.0;", .err = error.DivisionByZero },
+    // Integer arithmetic wraps around on overflow (#109).
+    .{ .src = "brr max = 9223372036854775807; brr a = max + 1; brr b = 0 - max - 2; brr c = max * 2; brr x = max; x += 1;", .expect = &.{ .{ "a", "-9223372036854775808" }, .{ "b", "9223372036854775807" }, .{ "c", "-2" }, .{ "x", "-9223372036854775808" } } },
+    .{ .src = "brr min = -9223372036854775807 - 1; brr d = min / -1; brr r = min % -1; brr n = -min; brr q = 7 / -1;", .expect = &.{ .{ "d", "-9223372036854775808" }, .{ "r", "0" }, .{ "n", "-9223372036854775808" }, .{ "q", "-7" } } },
+    // Shift amounts use their lowest 6 bits (#109).
+    .{ .src = "brr a = 1 << 64; brr b = 1 << 65; brr c = 1 << -1; brr d = -8 >> 1; brr e = 256 >> 68;", .expect = &.{ .{ "a", "1" }, .{ "b", "2" }, .{ "c", "-9223372036854775808" }, .{ "d", "-4" }, .{ "e", "16" } } },
     // Unary minus keeps the operand's type (#105).
     .{ .src = "brr a = -1.5; brr b = -(2.5 * 2); brr c = -3; brr d = -a;", .expect = &.{ .{ "a", "-1.5" }, .{ "b", "-5" }, .{ "c", "-3" }, .{ "d", "1.5" } } },
     .{ .src = "brr a = 6 & 3; brr b = 6 | 3; brr c = 6 ^ 3; brr d = 1 << 4; brr e = 32 >> 2; brr f = ~0;", .expect = &.{ .{ "a", "2" }, .{ "b", "7" }, .{ "c", "5" }, .{ "d", "16" }, .{ "e", "8" }, .{ "f", "-1" } } },

@@ -627,7 +627,7 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
         .ADD => blk: {
             switch (left_value) {
                 .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Integer = li + ri },
+                    .Integer => |ri| break :blk .{ .Integer = li +% ri },
                     .Float => |rf| break :blk .{ .Float = @as(f64, @floatFromInt(li)) + rf },
                     else => return error.InvalidTypeForBinaryOperation,
                 },
@@ -648,7 +648,7 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
         .SUBTRACT => blk: {
             switch (left_value) {
                 .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Integer = li - ri },
+                    .Integer => |ri| break :blk .{ .Integer = li -% ri },
                     .Float => |rf| break :blk .{ .Float = @as(f64, @floatFromInt(li)) - rf },
                     else => return error.InvalidTypeForBinaryOperation,
                 },
@@ -663,7 +663,7 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
         .MULTIPLY => blk: {
             switch (left_value) {
                 .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Integer = li * ri },
+                    .Integer => |ri| break :blk .{ .Integer = li *% ri },
                     .Float => |rf| break :blk .{ .Float = @as(f64, @floatFromInt(li)) * rf },
                     else => return error.InvalidTypeForBinaryOperation,
                 },
@@ -678,7 +678,7 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
         .DIVIDE => blk: {
             switch (left_value) {
                 .Integer => |li| switch (right_value) {
-                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Integer = @divTrunc(li, ri) },
+                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Integer = if (ri == -1) 0 -% li else @divTrunc(li, ri) },
                     .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = @as(f64, @floatFromInt(li)) / rf },
                     else => return error.InvalidTypeForBinaryOperation,
                 },
@@ -693,7 +693,7 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
         .MODULO => blk: {
             switch (left_value) {
                 .Integer => |li| switch (right_value) {
-                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Integer = @rem(li, ri) },
+                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Integer = if (ri == -1) 0 else @rem(li, ri) },
                     .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = @rem(@as(f64, @floatFromInt(li)), rf) },
                     else => return error.InvalidTypeForBinaryOperation,
                 },
@@ -842,7 +842,7 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
                 .Integer => |i| i,
                 else => return error.InvalidTypeForBinaryOperation,
             };
-            break :blk .{ .Integer = left_int << @as(u6, @intCast(right_int)) };
+            break :blk .{ .Integer = left_int << @as(u6, @truncate(@as(u64, @bitCast(right_int)))) };
         },
         .BITSHIFT_RIGHT => blk: {
             const left_int = switch (left_value) {
@@ -853,7 +853,7 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
                 .Integer => |i| i,
                 else => return error.InvalidTypeForBinaryOperation,
             };
-            break :blk .{ .Integer = left_int >> @as(u6, @intCast(right_int)) };
+            break :blk .{ .Integer = left_int >> @as(u6, @truncate(@as(u64, @bitCast(right_int)))) };
         },
         .BITWISE_AND => blk: {
             const left_val = switch (left_value) {
@@ -932,7 +932,7 @@ pub fn evalUnaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *r
             break :blk .{ .Integer = ~operand_int };
         },
         .SUBTRACT => switch (operand_value) {
-            .Integer => |i| .{ .Integer = -i },
+            .Integer => |i| .{ .Integer = 0 -% i },
             .Float => |f| .{ .Float = -f },
             else => return error.InvalidTypeForBinaryOperation,
         },
