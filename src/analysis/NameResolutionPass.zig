@@ -74,6 +74,19 @@ pub fn visitFunctionDef(self: *Self, tree: *const ast.Tree, span: common.Span, d
     _ = self.metadata.popScope();
 }
 
+pub fn visitClosure(self: *Self, tree: *const ast.Tree, span: common.Span, closure: ast.Closure, visitee: anytype) !void {
+    _ = visitee;
+    _ = span;
+
+    // Unlike functions, closures are created here and not by `ItemNameBindingPass`,
+    // so their scope's parent is the block or loop they are in.
+    self.metadata.references[self.current_nodeid] = try self.metadata.pushScope();
+    for (closure.parameters) |param|
+        try self.accept(tree, param);
+    try self.accept(tree, closure.body);
+    _ = self.metadata.popScope();
+}
+
 pub fn visitParameter(self: *Self, tree: *const ast.Tree, span: common.Span, param: ast.Parameter, visitee: anytype) !void {
     _ = span;
     _ = visitee;

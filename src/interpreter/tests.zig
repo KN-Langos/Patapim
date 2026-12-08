@@ -72,6 +72,20 @@ const test_cases = [_]TestCase{
 
     // Loops.
     .{ .src = "brr i = 0; while (i < 10) { i += 1; }", .expect = &.{.{ "i", "10" }} },
+    // Closures: zero, one and several parameters; they can be stored, passed and returned.
+    .{ .src = "brr f = () -> { return 1; }; brr g = (x) -> { return x * 2; }; brr h = (a, b) -> { return a - b; }; brr r = f() + g(10) + h(5, 2);", .expect = &.{.{ "r", "24" }} },
+    .{ .src = "fn apply(f, v) { return f(v); } brr r = apply((x) -> { return x + 1; }, 41);", .expect = &.{.{ "r", "42" }} },
+    // They capture the scope they are created in, by reference, and keep it alive after it ends.
+    .{ .src = "brr base = 10; brr f = (x) -> { return base + x; }; base = 20; brr r = f(1);", .expect = &.{.{ "r", "21" }} },
+    .{ .src = "fn counter() { brr n = 0; return () -> { n += 1; return n; }; } brr a = counter(); brr b = counter(); a(); a(); brr ra = a(); brr rb = b();", .expect = &.{ .{ "ra", "3" }, .{ "rb", "1" } } },
+    .{ .src = "fn adder(n) { return (x) -> { return (y) -> { return n + x + y; }; }; } brr r = adder(1)(2)(3);", .expect = &.{.{ "r", "6" }} },
+    .{ .src = "brr r = 0; if (true) { brr inner = 5; brr f = () -> { return inner; }; r = f; } brr v = r();", .expect = &.{.{ "v", "5" }} },
+    // Each for-loop iteration has its own loop variable, so closures keep their iteration's value.
+    .{ .src = "brr fs = []; for (i in 0 .. 3) { fs.push(() -> { return i; }); } brr r = fs[0]() * 100 + fs[1]() * 10 + fs[2]();", .expect = &.{.{ "r", "12" }} },
+    .{ .src = "brr fs = []; for (s in [\"a\", \"b\"]) { fs.push(() -> { return s; }); } brr r = fs[0]() + fs[1]();", .expect = &.{.{ "r", "ab" }} },
+    // Parameters shadow outer names; wrong argument counts are reported.
+    .{ .src = "brr x = 1; brr f = (x) -> { return x; }; brr r = f(7);", .expect = &.{ .{ "r", "7" }, .{ "x", "1" } } },
+    .{ .src = "brr f = (a) -> { return a; }; f(1, 2);", .diagnostic = .argument_count_mismatch },
     // switch: the first matching case runs, with no fallthrough; `else` if nothing matches.
     .{ .src = "brr r = 0; switch (2) { 1 => r = 10, 2, 3 => r = 20, 2 => r = 30, else => r = 40, }", .expect = &.{.{ "r", "20" }} },
     .{ .src = "brr r = 0; switch (9) { 1 => r = 10, else => { r = 40; } }", .expect = &.{.{ "r", "40" }} },
@@ -397,6 +411,9 @@ const import_cases = [_]ImportCase{
     // A library's own imports are relative to the library.
     .{ .files = &.{ .{ "libs/b.brr", "pub fn b() { return 5; }" }, .{ "libs/a.brr", "import \"b.brr\"; pub fn a() { return b(); }" }, .{ "main.brr", "import \"a.brr\"; brr r = a();" } }, .library_paths = &.{"libs"}, .expect = &.{.{ "r", "5" }} },
     .{ .files = &.{ .{ "libs/x.brr", "" }, .{ "main.brr", "import \"nope.brr\";" } }, .library_paths = &.{"libs"}, .code = diagnostics.code(diagnostics.Analysis.import_failed) },
+    // Analysis of closures (#73): they see the names of the blocks and loops they are created in.
+    .{ .files = &.{.{ "main.brr", "brr fs = []; for (i in 0 .. 2) { brr k = i * 10; fs.push((x) -> { return x + i + k; }); } brr r = fs[1](100);" }}, .expect = &.{.{ "r", "111" }} },
+    .{ .files = &.{.{ "main.brr", "brr f = (a) -> { return a + nope; };" }}, .code = diagnostics.code(diagnostics.Analysis.unknown_variable) },
     // Errors.
     .{ .files = &.{ .{ "a.brr", "import \"main.brr\";" }, .{ "main.brr", "import \"a.brr\";" } }, .code = diagnostics.code(diagnostics.Analysis.import_cycle), .file = "a.brr" },
     .{ .files = &.{.{ "main.brr", "import \"main.brr\";" }}, .code = diagnostics.code(diagnostics.Analysis.import_cycle) },

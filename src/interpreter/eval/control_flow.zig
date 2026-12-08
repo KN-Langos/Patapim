@@ -103,16 +103,20 @@ pub fn evalWhile(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runti
     return .Null;
 }
 
+// Runs one iteration of a for loop. Each iteration has its own loop variable,
+// so closures created in it keep that iteration's value.
+fn evalForIteration(self: *Self, tree: *const ast.Tree, body: usize, env: *runtime.Environment, name: []const u8, value: runtime.RuntimeValue) Self.Error!bool {
+    const iteration_env = try self.newEnv(env);
+    defer self.releaseEnv(iteration_env);
+    try iteration_env.define(name, value, true);
+    return evalLoopBody(self, tree, body, iteration_env);
+}
+
 pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const for_loop = node.kind.for_loop;
     const for_loop_variable = try self.getIdentifierName(tree, for_loop.binding);
 
     const iterable = try self.getNode(tree, for_loop.iterable, node.span);
-
-    const loop_env = try self.newEnv(env);
-    defer self.releaseEnv(loop_env);
-
-    try loop_env.define(for_loop_variable, .{ .Integer = 0 }, true);
 
     if (iterable.kind == .binary_operator and iterable.kind.binary_operator.operator == .RANGE) {
         const start_value = try self.evalNode(tree, iterable.kind.binary_operator.left, env);
@@ -126,8 +130,7 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
         const end = end_value.Integer;
 
         while (i < end) : (i += 1) {
-            try loop_env.set(for_loop_variable, .{ .Integer = i });
-            if (!try evalLoopBody(self, tree, for_loop.body, loop_env)) break;
+            if (!try evalForIteration(self, tree, for_loop.body, env, for_loop_variable, .{ .Integer = i })) break;
         }
 
         return .Null;
@@ -140,15 +143,13 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
         .Array => |array| {
             const items = array.items;
             for (items) |item| {
-                try loop_env.set(for_loop_variable, try self.copyValue(item));
-                if (!try evalLoopBody(self, tree, for_loop.body, loop_env)) break;
+                if (!try evalForIteration(self, tree, for_loop.body, env, for_loop_variable, try self.copyValue(item))) break;
             }
         },
         .String => |string| {
             // Each character is a slice of the string itself, so it lives as long as the string.
             for (0..string.len) |i| {
-                try loop_env.set(for_loop_variable, .{ .String = string[i .. i + 1] });
-                if (!try evalLoopBody(self, tree, for_loop.body, loop_env)) break;
+                if (!try evalForIteration(self, tree, for_loop.body, env, for_loop_variable, .{ .String = string[i .. i + 1] })) break;
             }
         },
         else => return self.report(.invalid_for_iterable, iterable.span, .{@tagName(iterable_value)}),
