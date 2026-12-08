@@ -131,6 +131,31 @@ const test_cases = [_]TestCase{
     .{ .src = "struct P { x, y, fn sum() { return this.x + this.y; } } brr p = P { x: 1, y: 2 }; p.x = 10; brr a = p.x; brr s = p.sum();", .expect = &.{ .{ "a", "10" }, .{ "s", "12" } } },
     .{ .src = "struct P { x, } brr p = P { x: 1 }; brr a = p.nope;", .diagnostic = .unknown_field_or_method },
     .{ .src = "struct P { x, } brr p = P { y: 1 };", .diagnostic = .unknown_struct_field },
+    // Unknown struct types report a diagnostic (#113).
+    .{ .src = "brr a = Nope { x: 1 };", .diagnostic = .unknown_struct_type },
+    // Anonymous struct literals accept any fields (#113).
+    .{ .src = "brr p = #{ x: 1 }; p.x = 2; brr x = p.x;", .expect = &.{.{ "x", "2" }} },
+    .{ .src = "brr p = #{ x: 1 }; brr y = p.y;", .diagnostic = .unknown_field_or_method },
+    // Members of non-struct values (#113).
+    .{ .src = "brr n = 1; brr y = n.x;", .diagnostic = .member_access_on_non_struct },
+    .{ .src = "brr n = 1; n.x = 2;", .diagnostic = .member_access_on_non_struct },
+
+    // Errors in operators are reported as diagnostics (#112).
+    .{ .src = "brr x = 1 + true;", .diagnostic = .invalid_binary_operands },
+    .{ .src = "brr x = \"a\" < 1;", .diagnostic = .invalid_binary_operands },
+    .{ .src = "brr x = 1 / 0;", .diagnostic = .division_by_zero },
+    .{ .src = "brr x = 1 % 0;", .diagnostic = .division_by_zero },
+    .{ .src = "brr x = 1.5 / 0.0;", .diagnostic = .division_by_zero },
+    .{ .src = "brr x = !1;", .diagnostic = .invalid_unary_operand },
+    .{ .src = "brr x = -true;", .diagnostic = .invalid_unary_operand },
+
+    // Indexing values that aren't arrays (#102).
+    .{ .src = "brr s = \"abc\"; brr c = s[0];", .diagnostic = .not_indexable },
+    .{ .src = "brr n = 1; n[0] = 2;", .diagnostic = .not_indexable },
+
+    // Function calls check the number of arguments (#103).
+    .{ .src = "fn f(a, b) { return a; } brr x = f(1);", .diagnostic = .argument_count_mismatch },
+    .{ .src = "fn f(a, b) { return a; } brr x = f(1, 2, 3);", .diagnostic = .argument_count_mismatch },
 };
 
 fn runTestCase(comptime case: TestCase) !void {
