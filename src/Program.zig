@@ -1,4 +1,4 @@
-//! Loads source files: reads, parses and analyzes them.
+//! Loads source files: reads, parses and analyzes them, together with the files they import.
 //! Every loaded file stays in memory until `deinit`, so its tree, the functions
 //! defined in it and its diagnostics stay valid for the whole run.
 
@@ -9,25 +9,35 @@ const reportz = @import("reportz");
 const Metadata = @import("analysis/Metadata.zig");
 const ItemNameBindingPass = @import("analysis/ItemNameBindingPass.zig");
 const NameResolutionPass = @import("analysis/NameResolutionPass.zig");
+const common = @import("common.zig");
 const diagnostics_registry = @import("diagnostics.zig");
 const Lexer = @import("Lexer.zig");
+const ast = @import("parse/ast.zig");
 const Parser = @import("parse/Parser.zig");
 
 // One loaded source file.
 pub const Module = struct {
     path: []const u8, // Also the `source_id` of its tree and diagnostics.
+    key: []const u8, // Absolute path, so a file imported in different ways is loaded once.
     source: []const u8,
     lexer: Lexer,
     parser: Parser,
     root: usize = undefined, // Set once the file is parsed.
     metadata: ?Metadata = null, // Set once the file is analyzed.
     diagnostic_arena: std.heap.ArenaAllocator, // Analysis diagnostics.
+    // Names of this file's own top-level definitions: what other files import from it.
+    // Names it imported itself are not included, so they aren't passed on.
+    exports: []const []const u8 = &.{},
+    // Files imported by this one, by the ID of their `import` node.
+    imports: std.AutoHashMapUnmanaged(usize, *Module) = .empty,
 
     fn deinit(self: *Module, allocator: std.mem.Allocator) void {
         if (self.metadata) |*metadata| metadata.deinit();
+        self.imports.deinit(allocator);
         self.parser.deinit(true);
         self.diagnostic_arena.deinit();
         allocator.free(self.source);
+        allocator.free(self.key);
         allocator.free(self.path);
     }
 };
@@ -38,6 +48,8 @@ modules: std.ArrayListUnmanaged(*Module) = .empty,
 diagnostics: std.ArrayListUnmanaged(reportz.reports.Diagnostic) = .empty,
 // Sources of all loaded files, for rendering diagnostics.
 source_cache: reportz.cache.SourceCache,
+// The chain of files being loaded, each importing the next. Used to find import cycles.
+loading: std.ArrayListUnmanaged(*Module) = .empty,
 
 const Self = @This();
 
@@ -53,6 +65,23 @@ pub fn deinit(self: *Self) void {
     self.modules.deinit(self.allocator);
     self.diagnostics.deinit(self.allocator);
     self.source_cache.deinit();
+    self.loading.deinit(self.allocator);
+}
+
+// The file imported by the `import` node `node_id` of `tree`.
+// `null` if that import wasn't loaded, which happens for imports that are not at the top level.
+pub fn importedModule(self: *const Self, tree: *const ast.Tree, node_id: usize) ?*Module {
+    for (self.modules.items) |module| {
+        if (&module.parser.tree == tree) return module.imports.get(node_id);
+    }
+    return null;
+}
+
+fn findModule(self: *const Self, key: []const u8) ?*Module {
+    for (self.modules.items) |module| {
+        if (std.mem.eql(u8, module.key, key)) return module;
+    }
+    return null;
 }
 
 // Reads, parses and analyzes the file at `path`.
@@ -68,19 +97,26 @@ pub fn loadSource(self: *Self, path: []const u8, source: []const u8) !*Module {
 }
 
 // Takes ownership of `source`.
-fn addModule(self: *Self, path: []const u8, source: []const u8) !*Module {
+fn addModule(self: *Self, path: []const u8, source: []const u8) anyerror!*Module {
     const owned_path = self.allocator.dupe(u8, path) catch |err| {
+        self.allocator.free(source);
+        return err;
+    };
+    const key = std.fs.path.resolve(self.allocator, &.{path}) catch |err| {
+        self.allocator.free(owned_path);
         self.allocator.free(source);
         return err;
     };
 
     const module = self.allocator.create(Module) catch |err| {
+        self.allocator.free(key);
         self.allocator.free(owned_path);
         self.allocator.free(source);
         return err;
     };
     module.* = .{
         .path = owned_path,
+        .key = key,
         .source = source,
         .lexer = .{ .source = source, .source_id = owned_path },
         .parser = undefined,
@@ -100,9 +136,28 @@ fn addModule(self: *Self, path: []const u8, source: []const u8) !*Module {
         try self.diagnostics.appendSlice(self.allocator, module.parser.diagnostic_log.items);
         return err;
     };
+    const tree = &module.parser.tree;
+    module.exports = try exportedNames(tree, module.root);
 
-    module.metadata = try Metadata.init(self.allocator, &module.parser.tree);
+    // Imported files are loaded before this file is analyzed, which needs their exports.
+    try self.loading.append(self.allocator, module);
+    try self.loadImports(module);
+    _ = self.loading.pop();
+
+    module.metadata = try Metadata.init(self.allocator, tree);
     const metadata = &module.metadata.?;
+
+    // Imported names are known in this file.
+    var imports = module.imports.iterator();
+    while (imports.next()) |entry| {
+        const global = metadata.getScope(Metadata.GLOBAL);
+        const import = tree.getNodeUnsafe(entry.key_ptr.*).kind.import;
+        if (import.opt_rename) |rename| {
+            try global.known_names.put(tree.getNodeUnsafe(rename).kind.identifier, entry.key_ptr.*);
+        } else for (entry.value_ptr.*.exports) |name| {
+            try global.known_names.put(name, entry.key_ptr.*);
+        }
+    }
 
     var item_name_binding_pass: ItemNameBindingPass = .{ .metadata = metadata };
     // This can only fail if the allocator fails.
@@ -121,6 +176,72 @@ fn addModule(self: *Self, path: []const u8, source: []const u8) !*Module {
     };
 
     return module;
+}
+
+// Loads the files imported at the top level of `module`, relative to its directory.
+// `anyerror`: loading is recursive (`addModule` <-> `loadImports`), so Zig can't infer the error set.
+fn loadImports(self: *Self, module: *Module) anyerror!void {
+    const tree = &module.parser.tree;
+    for (topLevelStatements(tree, module.root)) |statement_id| {
+        const statement = tree.getNodeUnsafe(statement_id);
+        if (statement.kind != .import) continue;
+        const source_node = tree.getNodeUnsafe(statement.kind.import.source);
+        const import_path = source_node.kind.string_literal;
+
+        const path = if (std.fs.path.dirname(module.path)) |dir|
+            try std.fs.path.join(self.allocator, &.{ dir, import_path })
+        else
+            try self.allocator.dupe(u8, import_path);
+        defer self.allocator.free(path);
+        const key = try std.fs.path.resolve(self.allocator, &.{path});
+        defer self.allocator.free(key);
+
+        const imported = if (self.findModule(key)) |existing| imported: {
+            // A file that is still loading imports this one: a cycle.
+            for (self.loading.items, 0..) |loading, i| {
+                if (loading != existing) continue;
+                var chain = std.ArrayList(u8).init(module.diagnostic_arena.allocator());
+                for (self.loading.items[i..]) |link| try chain.writer().print("{s} -> ", .{link.path});
+                try chain.appendSlice(existing.path);
+                return self.report(module, .import_cycle, source_node.span, .{chain.items});
+            }
+            break :imported existing;
+        } else imported: {
+            const source = std.fs.cwd().readFileAlloc(self.allocator, path, std.math.maxInt(usize)) catch |err|
+                return self.report(module, .import_failed, source_node.span, .{ import_path, @errorName(err) });
+            break :imported try self.addModule(path, source);
+        };
+        try module.imports.put(self.allocator, statement_id, imported);
+    }
+}
+
+fn report(self: *Self, module: *Module, comptime diagnostic: diagnostics_registry.Analysis, span: common.Span, args: anytype) (error{ ImportCycle, ImportFailed } || std.mem.Allocator.Error) {
+    const built = try diagnostics_registry.build(diagnostic, args, module.diagnostic_arena.allocator(), module.path, span);
+    try self.diagnostics.append(self.allocator, built);
+    return @errorCast(comptime diagnostic.info().err);
+}
+
+fn topLevelStatements(tree: *const ast.Tree, root: usize) []const usize {
+    const body = tree.getNodeUnsafe(root).kind.module.body;
+    return tree.getNodeUnsafe(body).kind.code_block;
+}
+
+// Names of the top-level definitions of a file.
+fn exportedNames(tree: *ast.Tree, root: usize) ![]const []const u8 {
+    var names = std.ArrayList([]const u8).init(tree.allocator());
+    for (topLevelStatements(tree, root)) |statement_id| {
+        const name_id = switch (tree.getNodeUnsafe(statement_id).kind) {
+            .variable => |variable| variable.name,
+            .constant => |constant| constant.name,
+            .function_def => |function_def| function_def.name,
+            .struct_decl => |struct_decl| struct_decl.name,
+            .enum_decl => |enum_decl| enum_decl.name,
+            .native_function_decl => |native| native.name,
+            else => continue,
+        };
+        try names.append(tree.getNodeUnsafe(name_id).kind.identifier);
+    }
+    return names.toOwnedSlice();
 }
 
 test "Program loads and analyzes sources" {

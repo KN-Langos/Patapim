@@ -124,6 +124,8 @@ pub const Parser = enum(u16) {
 
 pub const Analysis = enum(u16) {
     unknown_variable = 1,
+    import_cycle = 2,
+    import_failed = 3,
 
     pub const prefix = "A";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .magenta };
@@ -131,6 +133,8 @@ pub const Analysis = enum(u16) {
     pub fn info(comptime self: Analysis) Info {
         return switch (self) {
             .unknown_variable => .{ .message = "Variable with name '{s}' does not exist here.", .label = "Name referenced here.", .err = error.UnknownVariable },
+            .import_cycle => .{ .message = "Import cycle: {s}.", .label = "This import closes the cycle.", .err = error.ImportCycle },
+            .import_failed => .{ .message = "Cannot import '{s}': {s}.", .label = "Imported here.", .err = error.ImportFailed },
         };
     }
 };
@@ -169,6 +173,9 @@ pub const Interpreter = enum(u16) {
     slice_out_of_bounds = 32,
     missing_native_library = 33,
     unknown_enum_variant = 34,
+    import_conflict = 35,
+    import_not_loaded = 36,
+    unknown_module_member = 37,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -207,6 +214,9 @@ pub const Interpreter = enum(u16) {
             .slice_out_of_bounds => .{ .message = "Slice {d}..{d} is out of bounds for a string of length {d}.", .label = "Slice out of bounds.", .err = error.IndexOutOfBounds },
             .missing_native_library => .{ .message = "Native function '{s}' needs a library, e.g. `native \"lib.so\" fn {s}();`.", .label = "No library given.", .err = error.NativeFunctionLoadError },
             .unknown_enum_variant => .{ .message = "Enum '{s}' has no variant '{s}'.", .label = "Unknown variant.", .err = error.RuntimeError },
+            .import_conflict => .{ .message = "Cannot import '{s}': a value with that name already exists here.", .label = "Name already defined.", .err = error.RuntimeError },
+            .import_not_loaded => .{ .message = "This import was not loaded. Imports must be at the top level of a file.", .label = "Not loaded.", .err = error.RuntimeError },
+            .unknown_module_member => .{ .message = "Module '{s}' has no '{s}'.", .label = "Not in this module.", .err = error.RuntimeError },
         };
     }
 };

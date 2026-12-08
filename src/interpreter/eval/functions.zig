@@ -114,7 +114,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
                     .IntrinsicFunction => .Function,
                     .Tuple => .Tuple,
                     .Struct => .Struct,
-                    .Enum, .EnumVariant => .Unknown,
+                    .Enum, .EnumVariant, .Module => .Unknown,
                     .Null => .Unknown,
                 };
 

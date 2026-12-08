@@ -62,6 +62,7 @@ fn runFile(cx: zli.CommandContext) !void {
     // Run the source!
     var interpreter: patapim.Interpreter = try .init(cx.allocator, &main.parser.tree);
     defer interpreter.deinit();
+    interpreter.program = &program;
 
     interpreter.interpret(main.root) catch |err| return reportErrors(
         err,

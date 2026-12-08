@@ -120,8 +120,20 @@ pub fn evalStructLiteral(self: *Self, tree: *const ast.Tree, node: ast.Node, env
     var struct_type: ?*const runtime.StructType = null;
     if (struct_literal.target) |target| {
         const type_name_node = try self.getNode(tree, target, node.span);
-        const name = try self.getIdentifierName(tree, type_name_node.kind.variable_ref);
-        struct_type = env.getType(name) orelse return self.report(.unknown_struct_type, type_name_node.span, .{name});
+        struct_type = switch (type_name_node.kind) {
+            .variable_ref => |variable_ref| found: {
+                const name = try self.getIdentifierName(tree, variable_ref);
+                break :found env.getType(name) orelse return self.report(.unknown_struct_type, type_name_node.span, .{name});
+            },
+            // A struct from an imported file: `lib.P { ... }`.
+            .member_access => |member_access| found: {
+                const module = try self.evalNode(tree, member_access.target, env);
+                const name = (try self.getNode(tree, member_access.member, node.span)).kind.identifier;
+                if (module != .Module or !module.Module.hasExport(name)) return self.report(.unknown_struct_type, type_name_node.span, .{name});
+                break :found module.Module.env.getType(name) orelse return self.report(.unknown_struct_type, type_name_node.span, .{name});
+            },
+            else => return self.report(.unknown_struct_type, type_name_node.span, .{@tagName(type_name_node.kind)}),
+        };
     }
 
     const fields = try self.mem_alloc_arena.allocator().create(std.StringHashMap(runtime.RuntimeValue));
@@ -193,6 +205,14 @@ pub fn evalMemberAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
         return self.report(.unknown_field_or_method, node.span, .{ member.kind.identifier, target.Struct.typeName() });
     }
 
+    if (target == .Module) {
+        const module = target.Module;
+        const name = member.kind.identifier;
+        if (module.hasExport(name)) {
+            if (module.env.values.get(name)) |binding| return binding.value;
+        }
+        return self.report(.unknown_module_member, node.span, .{ module.path, name });
+    }
     if (target == .Enum) {
         const enum_type = target.Enum;
         const index = enum_type.variantIndex(member.kind.identifier) orelse

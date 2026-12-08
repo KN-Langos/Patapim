@@ -334,3 +334,99 @@ test "Functions run and report diagnostics in the file they were defined in" {
         try std.testing.expectEqual(std.mem.indexOf(u8, want[1], want[2]).?, diagnostic.labels[0].span.start);
     }
 }
+
+const Program = @import("../Program.zig");
+
+const ImportCase = struct {
+    files: []const [2][]const u8, // { path, source }; `main.brr` is run.
+    expect: []const [2][]const u8 = &.{}, // { global name, expected toString() }
+    output: ?[]const u8 = null,
+    code: ?[]const u8 = null, // Expected diagnostic code, from loading or running.
+    file: ?[]const u8 = null, // File the diagnostic is in, if not `main.brr`.
+};
+
+const lib = "fn add(a, b) { return a + b; } const PI = 3; struct P { x, fn get() { return this.x; } } enum C { A, B, }";
+
+const import_cases = [_]ImportCase{
+    // Plain imports copy the exports: functions, constants, structs and enums.
+    .{ .files = &.{ .{ "lib.brr", lib }, .{ "main.brr", "import \"lib.brr\"; brr r = add(1, 2); brr pi = PI; brr g = P { x: 5 }.get(); brr c = C.B;" } }, .expect = &.{ .{ "r", "3" }, .{ "pi", "3" }, .{ "g", "5" }, .{ "c", "C.B" } } },
+    // `as` imports give a namespace.
+    .{ .files = &.{ .{ "lib.brr", lib }, .{ "main.brr", "import \"lib.brr\" as lib; brr r = lib.add(1, 2); brr p = lib.P { x: 5 }; brr g = p.get(); brr c = lib.C.A;" } }, .expect = &.{ .{ "r", "3" }, .{ "g", "5" }, .{ "c", "C.A" } } },
+    // An imported file's functions use its own top-level scope, and namespaces show its current values.
+    .{ .files = &.{ .{ "lib.brr", "brr count = 0; fn inc() { count += 1; return count; }" }, .{ "main.brr", "import \"lib.brr\" as lib; lib.inc(); brr n = lib.inc(); brr live = lib.count;" } }, .expect = &.{ .{ "n", "2" }, .{ "live", "2" } } },
+    // Each file runs once, however often it is imported.
+    .{ .files = &.{ .{ "lib.brr", "println(\"loaded\"); fn f() { return 1; }" }, .{ "a.brr", "import \"lib.brr\" as lib; fn g() { return lib.f(); }" }, .{ "main.brr", "import \"lib.brr\"; import \"a.brr\"; import \"lib.brr\" as again; brr r = f() + g() + again.f();" } }, .expect = &.{.{ "r", "3" }}, .output = "loaded\n" },
+    // Paths are relative to the importing file.
+    .{ .files = &.{ .{ "sub/b.brr", "fn b() { return 2; }" }, .{ "sub/a.brr", "import \"b.brr\"; fn a() { return b() * 10; }" }, .{ "main.brr", "import \"sub/a.brr\"; brr r = a();" } }, .expect = &.{.{ "r", "20" }} },
+    // Names a file imported are not passed on to files importing it.
+    .{ .files = &.{ .{ "lib.brr", lib }, .{ "mid.brr", "import \"lib.brr\"; fn mid() { return add(1, 1); }" }, .{ "main.brr", "import \"mid.brr\"; brr r = mid(); brr s = add(1, 1);" } }, .code = diagnostics.code(diagnostics.Analysis.unknown_variable) },
+    // Errors.
+    .{ .files = &.{ .{ "a.brr", "import \"main.brr\";" }, .{ "main.brr", "import \"a.brr\";" } }, .code = diagnostics.code(diagnostics.Analysis.import_cycle), .file = "a.brr" },
+    .{ .files = &.{.{ "main.brr", "import \"main.brr\";" }}, .code = diagnostics.code(diagnostics.Analysis.import_cycle) },
+    .{ .files = &.{.{ "main.brr", "import \"nope.brr\";" }}, .code = diagnostics.code(diagnostics.Analysis.import_failed) },
+    .{ .files = &.{ .{ "lib.brr", "brr x = ;" }, .{ "main.brr", "import \"lib.brr\";" } }, .code = diagnostics.code(diagnostics.Parser.expected_expression_atom), .file = "lib.brr" },
+    .{ .files = &.{ .{ "lib.brr", lib }, .{ "main.brr", "fn add() { } import \"lib.brr\";" } }, .code = diagnostics.code(diagnostics.Interpreter.import_conflict) },
+    .{ .files = &.{ .{ "lib.brr", lib }, .{ "main.brr", "import \"lib.brr\" as lib; brr x = lib.nope;" } }, .code = diagnostics.code(diagnostics.Interpreter.unknown_module_member) },
+    // Runtime errors inside an imported file are reported in that file.
+    .{ .files = &.{ .{ "lib.brr", "fn bad() { return 1 / 0; }" }, .{ "main.brr", "import \"lib.brr\"; bad();" } }, .code = diagnostics.code(diagnostics.Interpreter.division_by_zero), .file = "lib.brr" },
+};
+
+fn runImportCase(case: ImportCase) !void {
+    const alloc = std.testing.allocator;
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for (case.files) |file| {
+        if (std.fs.path.dirname(file[0])) |dir| try tmp.dir.makePath(dir);
+        try tmp.dir.writeFile(.{ .sub_path = file[0], .data = file[1] });
+    }
+    const main_path = try tmp.dir.realpathAlloc(alloc, "main.brr");
+    defer alloc.free(main_path);
+
+    var program = Program.init(alloc);
+    defer program.deinit();
+    var interpreter: ?Interpreter = null;
+    defer if (interpreter) |*i| i.deinit();
+    var output = std.ArrayList(u8).init(alloc);
+    defer output.deinit();
+
+    const diagnostic = run: {
+        const main = program.loadFile(main_path) catch break :run program.diagnostics.getLastOrNull();
+        interpreter = try Interpreter.init(alloc, &main.parser.tree);
+        const i = &interpreter.?;
+        i.program = &program;
+        i.output = output.writer().any();
+        i.interpret(main.root) catch break :run i.diagnostic_log.getLastOrNull();
+        break :run null;
+    };
+
+    if (case.code) |code| {
+        const found = diagnostic orelse return error.TestExpectedError;
+        try std.testing.expectEqualStrings(code, found.code.?);
+        try std.testing.expectEqualStrings(case.file orelse "main.brr", std.fs.path.basename(found.source_id));
+        return;
+    }
+    if (diagnostic) |found| {
+        std.debug.print("unexpected {s}: {s}\n", .{ found.code.?, found.message });
+        return error.TestUnexpectedError;
+    }
+
+    if (case.output) |expected| try std.testing.expectEqualStrings(expected, output.items);
+    for (case.expect) |pair| {
+        const value = interpreter.?.global_env.get(pair[0]) orelse return error.TestExpectedEqual;
+        const actual = try value.toString(alloc);
+        defer alloc.free(actual);
+        try std.testing.expectEqualStrings(pair[1], actual);
+    }
+}
+
+test "Imports" {
+    var failed: usize = 0;
+    for (import_cases) |case| {
+        runImportCase(case) catch |err| {
+            std.debug.print("FAILED ({s}): {s}\n\n", .{ @errorName(err), case.files[case.files.len - 1][1] });
+            failed += 1;
+        };
+    }
+    try std.testing.expectEqual(0, failed);
+}

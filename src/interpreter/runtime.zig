@@ -17,7 +17,7 @@ pub const Error = error{
 // They are designed to be flexible and can represent integers, floats, booleans, and strings.
 // The type of a runtime value. Declared separately so types inside `RuntimeValue`
 // (like `IntrinsicFunctionValue.params`) can refer to it.
-pub const ValueType = enum { Integer, Float, Boolean, String, Array, Tuple, Null, Function, NativeFunction, IntrinsicFunction, Struct, Enum, EnumVariant };
+pub const ValueType = enum { Integer, Float, Boolean, String, Array, Tuple, Null, Function, NativeFunction, IntrinsicFunction, Struct, Enum, EnumVariant, Module };
 
 pub const RuntimeValue = union(ValueType) {
     Integer: i64,
@@ -34,6 +34,7 @@ pub const RuntimeValue = union(ValueType) {
     Struct: StructValue,
     Enum: *const EnumType, // The enum itself, e.g. `Color` in `Color.RED`.
     EnumVariant: EnumVariantValue,
+    Module: ModuleValue, // A file imported with `import "x.brr" as x;`.
 
     // Converts the RuntimeValue to a string representation.
     // This is useful for debugging or displaying values.
@@ -79,6 +80,7 @@ pub const RuntimeValue = union(ValueType) {
             .Function => std.fmt.allocPrint(allocator, "Function with body id {}", .{self.Function.body_id}),
             .NativeFunction => std.fmt.allocPrint(allocator, "Native function: {s} from library.", .{self.NativeFunction.name}),
             .IntrinsicFunction => |ptr| std.fmt.allocPrint(allocator, "Intrinsic function at {*}", .{ptr.ptr}),
+            .Module => |module| std.fmt.allocPrint(allocator, "module {s}", .{module.path}),
             .Enum => |enum_type| std.fmt.allocPrint(allocator, "enum {s}", .{enum_type.name}),
             .EnumVariant => |variant| std.fmt.allocPrint(allocator, "{s}.{s}", .{ variant.type.name, variant.name() }),
             .Struct => |struct_value| {
@@ -203,6 +205,21 @@ pub const EnumType = struct {
             if (std.mem.eql(u8, variant, name)) return i;
         }
         return null;
+    }
+};
+
+// An imported file. Its exports are read from its top-level scope when accessed,
+// so `x.count` sees changes made by the file's own functions.
+pub const ModuleValue = struct {
+    path: []const u8,
+    env: *Environment, // The file's top-level scope.
+    exports: []const []const u8, // Names of the file's top-level definitions.
+
+    pub fn hasExport(self: ModuleValue, name: []const u8) bool {
+        for (self.exports) |exported| {
+            if (std.mem.eql(u8, exported, name)) return true;
+        }
+        return false;
     }
 };
 
