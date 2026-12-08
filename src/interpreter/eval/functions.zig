@@ -25,6 +25,7 @@ pub fn evalFunctionDefinition(self: *Self, tree: *const ast.Tree, node: ast.Node
         .parameters = param_names,
         .body_id = function_def.body,
         .environment = env,
+        .tree = self.tree,
     };
 
     // Define the function in the environment.
@@ -58,7 +59,12 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             self.loop_depth = 0;
             defer self.loop_depth = caller_loop_depth;
 
-            _ = self.evalNode(tree, fun.body_id, func_env) catch |err| switch (err) {
+            // Evaluate the body in the file the function was defined in.
+            const caller_tree = self.tree;
+            self.tree = fun.tree;
+            defer self.tree = caller_tree;
+
+            _ = self.evalNode(fun.tree, fun.body_id, func_env) catch |err| switch (err) {
                 error.Return => result = self.return_value,
                 else => return err,
             };

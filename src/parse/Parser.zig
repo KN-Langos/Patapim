@@ -41,7 +41,11 @@ pub const Error = error{
 pub fn init(alloc: std.mem.Allocator, lexer: *Lexer) Self {
     return Self{
         .allocator = alloc,
-        .tree = .init(alloc),
+        .tree = tree: {
+            var tree: ast.Tree = .init(alloc);
+            tree.source_id = lexer.source_id;
+            break :tree tree;
+        },
         .lexer = lexer,
         .diagnostic_arena = .init(alloc),
         .diagnostic_log = .init(alloc),

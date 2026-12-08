@@ -33,8 +33,9 @@ pub const evalArrayLiteral = collections.evalArrayLiteral;
 pub const evalTuple = collections.evalTuple;
 pub const evalIndexedAccess = collections.evalIndexedAccess;
 
-source_id: []const u8,
 allocator: std.mem.Allocator,
+// The tree (file) being evaluated. Calling a function switches to the function's tree,
+// so its body runs, and reports diagnostics, in the file it was defined in.
 tree: *const ast.Tree,
 global_env: runtime.Environment,
 // Runtime values (arrays, strings, tuples, ...) live here for the whole run,
@@ -67,11 +68,10 @@ const LOG = std.log.scoped(.interpreter);
 
 // Initializes the interpreter with the given AST tree and global environment.
 // The global environment is used to store variables and their values.
-pub fn init(allocator: std.mem.Allocator, tree: *const ast.Tree, source_id: []const u8) !Self {
+pub fn init(allocator: std.mem.Allocator, tree: *const ast.Tree) !Self {
     const global_environment = try runtime.Environment.init(allocator, null, true);
 
     return Self{
-        .source_id = source_id,
         .allocator = allocator,
         .tree = tree,
         .global_env = global_environment,
@@ -173,7 +173,7 @@ pub const Error = error{
 pub fn report(self: *Self, comptime diagnostic: diagnostics.Interpreter, span: common.Span, args: anytype) Self.Error {
     @branchHint(.cold);
 
-    const built = try diagnostics.build(diagnostic, args, self.diagnostic_arena.allocator(), self.source_id, span);
+    const built = try diagnostics.build(diagnostic, args, self.diagnostic_arena.allocator(), self.tree.source_id, span);
     try self.diagnostic_log.append(built);
     return @errorCast(comptime diagnostic.info().err);
 }
