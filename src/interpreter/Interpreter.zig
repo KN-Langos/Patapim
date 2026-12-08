@@ -464,281 +464,109 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
     };
 }
 
-fn applyBinaryOperator(self: *Self, node: ast.Node, left_value: runtime.RuntimeValue, right_value: runtime.RuntimeValue) Self.Error!runtime.RuntimeValue {
-    const binary_expr = node.kind.binary_operator;
-    return switch (binary_expr.operator) {
-        .ADD => blk: {
-            switch (left_value) {
-                .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Integer = li +% ri },
-                    .Float => |rf| break :blk .{ .Float = @as(f64, @floatFromInt(li)) + rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Float => |lf| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Float = lf + @as(f64, @floatFromInt(ri)) },
-                    .Float => |rf| break :blk .{ .Float = lf + rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .String => |ls| switch (right_value) {
-                    .String => |rs| break :blk .{ .String = try std.mem.concat(self.mem_alloc_arena.allocator(), u8, &[_][]const u8{ ls, rs }) },
-                    .Integer => |ri| break :blk .{ .String = try std.fmt.allocPrint(self.mem_alloc_arena.allocator(), "{s}{d}", .{ ls, ri }) },
-                    .Float => |rf| break :blk .{ .String = try std.fmt.allocPrint(self.mem_alloc_arena.allocator(), "{s}{d}", .{ ls, rf }) },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
+fn applyBinaryOperator(self: *Self, node: ast.Node, left: runtime.RuntimeValue, right: runtime.RuntimeValue) Self.Error!runtime.RuntimeValue {
+    const op = node.kind.binary_operator.operator;
+    switch (op) {
+        .ADD => if (left == .String) {
+            const alloc = self.mem_alloc_arena.allocator();
+            return .{ .String = switch (right) {
+                .String => |rs| try std.mem.concat(alloc, u8, &.{ left.String, rs }),
+                .Integer => |ri| try std.fmt.allocPrint(alloc, "{s}{d}", .{ left.String, ri }),
+                .Float => |rf| try std.fmt.allocPrint(alloc, "{s}{d}", .{ left.String, rf }),
                 else => return error.InvalidTypeForBinaryOperation,
-            }
+            } };
         },
-        .SUBTRACT => blk: {
-            switch (left_value) {
-                .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Integer = li -% ri },
-                    .Float => |rf| break :blk .{ .Float = @as(f64, @floatFromInt(li)) - rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Float => |lf| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Float = lf - @as(f64, @floatFromInt(ri)) },
-                    .Float => |rf| break :blk .{ .Float = lf - rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                else => return error.InvalidTypeForBinaryOperation,
-            }
+        .EQ_EQ, .NOT_EQ => if (left == .Boolean or left == .String) {
+            if (std.meta.activeTag(left) != std.meta.activeTag(right)) return error.InvalidTypeForBinaryOperation;
+            const equal = if (left == .Boolean) left.Boolean == right.Boolean else std.mem.eql(u8, left.String, right.String);
+            return .{ .Boolean = equal == (op == .EQ_EQ) };
         },
-        .MULTIPLY => blk: {
-            switch (left_value) {
-                .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Integer = li *% ri },
-                    .Float => |rf| break :blk .{ .Float = @as(f64, @floatFromInt(li)) * rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Float => |lf| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Float = lf * @as(f64, @floatFromInt(ri)) },
-                    .Float => |rf| break :blk .{ .Float = lf * rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                else => return error.InvalidTypeForBinaryOperation,
-            }
+        .LOGICAL_AND, .LOGICAL_OR => {
+            if (left != .Boolean or right != .Boolean) return error.InvalidTypeForBinaryOperation;
+            return .{ .Boolean = if (op == .LOGICAL_AND) left.Boolean and right.Boolean else left.Boolean or right.Boolean };
         },
-        .DIVIDE => blk: {
-            switch (left_value) {
-                .Integer => |li| switch (right_value) {
-                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Integer = if (ri == -1) 0 -% li else @divTrunc(li, ri) },
-                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = @as(f64, @floatFromInt(li)) / rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Float => |lf| switch (right_value) {
-                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Float = lf / @as(f64, @floatFromInt(ri)) },
-                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = lf / rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                else => return error.InvalidTypeForBinaryOperation,
-            }
+        .BITSHIFT_LEFT, .BITSHIFT_RIGHT => {
+            if (left != .Integer or right != .Integer) return error.InvalidTypeForBinaryOperation;
+            // Only the lowest 6 bits of the shift amount are used (#109).
+            const shift: u6 = @truncate(@as(u64, @bitCast(right.Integer)));
+            return .{ .Integer = if (op == .BITSHIFT_LEFT) left.Integer << shift else left.Integer >> shift };
         },
-        .MODULO => blk: {
-            switch (left_value) {
-                .Integer => |li| switch (right_value) {
-                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Integer = if (ri == -1) 0 else @rem(li, ri) },
-                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = @rem(@as(f64, @floatFromInt(li)), rf) },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Float => |lf| switch (right_value) {
-                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Float = @rem(lf, @as(f64, @floatFromInt(ri))) },
-                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = @rem(lf, rf) },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                else => return error.InvalidTypeForBinaryOperation,
-            }
+        .BITWISE_AND, .BITWISE_OR, .BITWISE_XOR => {
+            const l = try bitwiseOperand(left);
+            const r = try bitwiseOperand(right);
+            return .{ .Integer = switch (op) {
+                .BITWISE_AND => l & r,
+                .BITWISE_OR => l | r,
+                else => l ^ r,
+            } };
         },
-        .EQ_EQ => blk: {
-            switch (left_value) {
-                .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = li == ri },
-                    .Float => |rf| break :blk .{ .Boolean = @as(f64, @floatFromInt(li)) == rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Float => |lf| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = lf == @as(f64, @floatFromInt(ri)) },
-                    .Float => |rf| break :blk .{ .Boolean = lf == rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Boolean => |lb| switch (right_value) {
-                    .Boolean => |rb| break :blk .{ .Boolean = lb == rb },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .String => |ls| switch (right_value) {
-                    .String => |rs| break :blk .{ .Boolean = std.mem.eql(u8, ls, rs) },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                else => return error.InvalidTypeForBinaryOperation,
-            }
-        },
-        .NOT_EQ => blk: {
-            switch (left_value) {
-                .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = li != ri },
-                    .Float => |rf| break :blk .{ .Boolean = @as(f64, @floatFromInt(li)) != rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Float => |lf| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = lf != @as(f64, @floatFromInt(ri)) },
-                    .Float => |rf| break :blk .{ .Boolean = lf != rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Boolean => |lb| switch (right_value) {
-                    .Boolean => |rb| break :blk .{ .Boolean = lb != rb },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .String => |ls| switch (right_value) {
-                    .String => |rs| break :blk .{ .Boolean = !std.mem.eql(u8, ls, rs) },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                else => return error.InvalidTypeForBinaryOperation,
-            }
-        },
-        .LESS_THAN => blk: {
-            switch (left_value) {
-                .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = li < ri },
-                    .Float => |rf| break :blk .{ .Boolean = @as(f64, @floatFromInt(li)) < rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Float => |lf| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = lf < @as(f64, @floatFromInt(ri)) },
-                    .Float => |rf| break :blk .{ .Boolean = lf < rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                else => return error.InvalidTypeForBinaryOperation,
-            }
-        },
-        .GREATER_THAN => blk: {
-            switch (left_value) {
-                .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = li > ri },
-                    .Float => |rf| break :blk .{ .Boolean = @as(f64, @floatFromInt(li)) > rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Float => |lf| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = lf > @as(f64, @floatFromInt(ri)) },
-                    .Float => |rf| break :blk .{ .Boolean = lf > rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                else => return error.InvalidTypeForBinaryOperation,
-            }
-        },
-        .LESS_EQUAL => blk: {
-            switch (left_value) {
-                .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = li <= ri },
-                    .Float => |rf| break :blk .{ .Boolean = @as(f64, @floatFromInt(li)) <= rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Float => |lf| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = lf <= @as(f64, @floatFromInt(ri)) },
-                    .Float => |rf| break :blk .{ .Boolean = lf <= rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                else => return error.InvalidTypeForBinaryOperation,
-            }
-        },
-        .GREATER_EQUAL => blk: {
-            switch (left_value) {
-                .Integer => |li| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = li >= ri },
-                    .Float => |rf| break :blk .{ .Boolean = @as(f64, @floatFromInt(li)) >= rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                .Float => |lf| switch (right_value) {
-                    .Integer => |ri| break :blk .{ .Boolean = lf >= @as(f64, @floatFromInt(ri)) },
-                    .Float => |rf| break :blk .{ .Boolean = lf >= rf },
-                    else => return error.InvalidTypeForBinaryOperation,
-                },
-                else => return error.InvalidTypeForBinaryOperation,
-            }
-        },
-        .LOGICAL_AND => blk: {
-            const left_bool = switch (left_value) {
-                .Boolean => |b| b,
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            const right_bool = switch (right_value) {
-                .Boolean => |b| b,
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            break :blk .{ .Boolean = left_bool and right_bool };
-        },
-        .LOGICAL_OR => blk: {
-            const left_bool = switch (left_value) {
-                .Boolean => |b| b,
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            const right_bool = switch (right_value) {
-                .Boolean => |b| b,
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            break :blk .{ .Boolean = left_bool or right_bool };
-        },
-        .BITSHIFT_LEFT => blk: {
-            const left_int = switch (left_value) {
-                .Integer => |i| i,
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            const right_int = switch (right_value) {
-                .Integer => |i| i,
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            break :blk .{ .Integer = left_int << @as(u6, @truncate(@as(u64, @bitCast(right_int)))) };
-        },
-        .BITSHIFT_RIGHT => blk: {
-            const left_int = switch (left_value) {
-                .Integer => |i| i,
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            const right_int = switch (right_value) {
-                .Integer => |i| i,
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            break :blk .{ .Integer = left_int >> @as(u6, @truncate(@as(u64, @bitCast(right_int)))) };
-        },
-        .BITWISE_AND => blk: {
-            const left_val = switch (left_value) {
-                .Integer => |i| i,
-                .Float => |f| @as(i64, @intFromFloat(f)),
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            const right_val = switch (right_value) {
-                .Integer => |i| i,
-                .Float => |f| @as(i64, @intFromFloat(f)),
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            break :blk .{ .Integer = left_val & right_val };
-        },
-        .BITWISE_OR => blk: {
-            const left_val = switch (left_value) {
-                .Integer => |i| i,
-                .Float => |f| @as(i64, @intFromFloat(f)),
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            const right_val = switch (right_value) {
-                .Integer => |i| i,
-                .Float => |f| @as(i64, @intFromFloat(f)),
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            break :blk .{ .Integer = left_val | right_val };
-        },
-        .BITWISE_XOR => blk: {
-            const left_val = switch (left_value) {
-                .Integer => |i| i,
-                .Float => |f| @as(i64, @intFromFloat(f)),
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            const right_val = switch (right_value) {
-                .Integer => |i| i,
-                .Float => |f| @as(i64, @intFromFloat(f)),
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            break :blk .{ .Integer = left_val ^ right_val };
-        },
+        .SUBTRACT, .MULTIPLY, .DIVIDE, .MODULO, .LESS_THAN, .LESS_EQUAL, .GREATER_THAN, .GREATER_EQUAL => {},
         // RANGE: This is a placeholder for range operator.
-        else => return self.report(.unsupported_binary_operator, node.span, .{@tagName(binary_expr.operator)}),
+        else => return self.report(.unsupported_binary_operator, node.span, .{@tagName(op)}),
+    }
+
+    // Numeric operators. An Integer is promoted to Float if the other operand is a Float.
+    return switch (left) {
+        .Integer => |l| switch (right) {
+            .Integer => |r| integerOperator(op, l, r),
+            .Float => |r| floatOperator(op, @floatFromInt(l), r),
+            else => error.InvalidTypeForBinaryOperation,
+        },
+        .Float => |l| switch (right) {
+            .Integer => |r| floatOperator(op, l, @floatFromInt(r)),
+            .Float => |r| floatOperator(op, l, r),
+            else => error.InvalidTypeForBinaryOperation,
+        },
+        else => error.InvalidTypeForBinaryOperation,
+    };
+}
+
+fn compareOperator(op: ast.Operator) ?std.math.CompareOperator {
+    return switch (op) {
+        .EQ_EQ => .eq,
+        .NOT_EQ => .neq,
+        .LESS_THAN => .lt,
+        .LESS_EQUAL => .lte,
+        .GREATER_THAN => .gt,
+        .GREATER_EQUAL => .gte,
+        else => null,
+    };
+}
+
+// Integer arithmetic wraps around on overflow (#109).
+fn integerOperator(op: ast.Operator, l: i64, r: i64) Self.Error!runtime.RuntimeValue {
+    if (compareOperator(op)) |cmp| return .{ .Boolean = std.math.compare(l, cmp, r) };
+    if ((op == .DIVIDE or op == .MODULO) and r == 0) return error.DivisionByZero;
+    return .{ .Integer = switch (op) {
+        .ADD => l +% r,
+        .SUBTRACT => l -% r,
+        .MULTIPLY => l *% r,
+        // Dividing the minimum integer by -1 overflows, so -1 is handled separately.
+        .DIVIDE => if (r == -1) 0 -% l else @divTrunc(l, r),
+        .MODULO => if (r == -1) 0 else @rem(l, r),
+        else => unreachable, // Other operators are handled in `applyBinaryOperator`.
+    } };
+}
+
+fn floatOperator(op: ast.Operator, l: f64, r: f64) Self.Error!runtime.RuntimeValue {
+    if (compareOperator(op)) |cmp| return .{ .Boolean = std.math.compare(l, cmp, r) };
+    if ((op == .DIVIDE or op == .MODULO) and r == 0) return error.DivisionByZero;
+    return .{ .Float = switch (op) {
+        .ADD => l + r,
+        .SUBTRACT => l - r,
+        .MULTIPLY => l * r,
+        .DIVIDE => l / r,
+        .MODULO => @rem(l, r),
+        else => unreachable, // Other operators are handled in `applyBinaryOperator`.
+    } };
+}
+
+// Bitwise operators accept Integers and truncated Floats.
+fn bitwiseOperand(value: runtime.RuntimeValue) Self.Error!i64 {
+    return switch (value) {
+        .Integer => |i| i,
+        .Float => |f| @intFromFloat(f),
+        else => error.InvalidTypeForBinaryOperation,
     };
 }
 
@@ -765,14 +593,7 @@ fn applyUnaryOperator(self: *Self, node: ast.Node, operand_value: runtime.Runtim
             };
             break :blk .{ .Boolean = !operand_bool };
         },
-        .BITWISE_NOT => blk: {
-            const operand_int = switch (operand_value) {
-                .Integer => |i| i,
-                .Float => |f| @as(i64, @intFromFloat(f)),
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            break :blk .{ .Integer = ~operand_int };
-        },
+        .BITWISE_NOT => .{ .Integer = ~try bitwiseOperand(operand_value) },
         .SUBTRACT => switch (operand_value) {
             .Integer => |i| .{ .Integer = 0 -% i },
             .Float => |f| .{ .Float = -f },
