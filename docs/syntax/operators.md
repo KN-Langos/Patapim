@@ -43,6 +43,20 @@ Patapim provides a comprehensive set of operators for performing operations on v
 >>  Right shift  (5 >> 1 → 2)
 ```
 
+### Integer overflow
+Integers are 64-bit and signed. Arithmetic that goes past their range **wraps around** (two's complement), the same as in C, Java or Rust's `wrapping_*` operations:
+```
+9223372036854775807 + 1    // → -9223372036854775808
+-9223372036854775807 - 2   // →  9223372036854775807
+```
+Shifts use only the lowest 6 bits of the shift amount, so it is always between 0 and 63:
+```
+1 << 64   // → 1   (64 & 63 = 0)
+1 << 65   // → 2
+1 << -1   // → -9223372036854775808   (-1 & 63 = 63)
+```
+`>>` is an arithmetic shift, it keeps the sign (`-8 >> 1 → -4`). Division or modulo by zero is an error.
+
 ### 5. Assignment Operators
 ```
 =   Simple assignment    (x = 5)
