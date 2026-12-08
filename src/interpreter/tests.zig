@@ -108,7 +108,7 @@ const test_cases = [_]TestCase{
     // Functions.
     .{ .src = "fn add(x, y) { return x + y; } brr r = add(2, 3);", .expect = &.{.{ "r", "5" }} },
     .{ .src = "fn fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); } brr r = fib(10);", .expect = &.{.{ "r", "55" }} },
-    .{ .src = "fn f() { } brr r = f();", .expect = &.{.{ "r", "void" }} },
+    .{ .src = "fn f() { } brr r = f(); brr n = f() == null;", .expect = &.{ .{ "r", "null" }, .{ "n", "true" } } },
     .{ .src = "brr a = 1; brr r = a();", .diagnostic = .not_callable },
     // `return` inside loops leaves the function (#97).
     .{ .src = "fn w() { brr i = 0; while (i < 3) { return 42; } return 0; } brr r = w();", .expect = &.{.{ "r", "42" }} },
@@ -137,7 +137,7 @@ const test_cases = [_]TestCase{
     // Strings (#134). Lengths and indexes count bytes.
     .{ .src = "brr s = \"hello\"; brr n = s.len; brr c = s[1]; brr l = \"\".len; brr u = \"zó\".len;", .expect = &.{ .{ "n", "5" }, .{ "c", "e" }, .{ "l", "0" }, .{ "u", "3" } } },
     .{ .src = "brr s = \"hello\"; brr a = s.contains(\"ell\"); brr b = s.contains(\"x\"); brr c = s.startsWith(\"he\"); brr d = s.endsWith(\"lo\"); brr e = s.endsWith(\"he\");", .expect = &.{ .{ "a", "true" }, .{ "b", "false" }, .{ "c", "true" }, .{ "d", "true" }, .{ "e", "false" } } },
-    .{ .src = "brr s = \"hello\"; brr a = s.indexOf(\"l\"); brr b = s.indexOf(\"x\"); brr c = s.slice(1, 3); brr d = s.slice(0, 0); brr e = s.slice(2, 5);", .expect = &.{ .{ "a", "2" }, .{ "b", "-1" }, .{ "c", "el" }, .{ "d", "" }, .{ "e", "llo" } } },
+    .{ .src = "brr s = \"hello\"; brr a = s.indexOf(\"l\"); brr b = s.indexOf(\"x\") == null; brr c = s.slice(1, 3); brr d = s.slice(0, 0); brr e = s.slice(2, 5);", .expect = &.{ .{ "a", "2" }, .{ "b", "true" }, .{ "c", "el" }, .{ "d", "" }, .{ "e", "llo" } } },
     .{ .src = "brr a = \"a,b,,c\".split(\",\"); brr b = \"abc\".split(\"\"); brr c = \"abc\".split(\"x\"); brr n = a.len;", .expect = &.{ .{ "a", "[a,b,,c]" }, .{ "b", "[a,b,c]" }, .{ "c", "[abc]" }, .{ "n", "4" } } },
     .{ .src = "brr a = \"  hi \n\".trim(); brr b = \"MiXeD 1\".toUpper(); brr c = \"MiXeD 1\".toLower();", .expect = &.{ .{ "a", "hi" }, .{ "b", "MIXED 1" }, .{ "c", "mixed 1" } } },
     .{ .src = "brr s = \"  Hello, Patapim  \"; brr parts = s.trim().split(\", \"); brr p = parts[1].toUpper(); brr n = s.len;", .expect = &.{ .{ "p", "PATAPIM" }, .{ "n", "18" } } },
@@ -152,6 +152,17 @@ const test_cases = [_]TestCase{
     .{ .src = "brr s = \"abc\".contains();", .diagnostic = .argument_count_mismatch },
     .{ .src = "brr s = \"abc\".trim(1);", .diagnostic = .argument_count_mismatch },
     .{ .src = "brr s = \"abc\".nope();", .diagnostic = .member_access_on_non_struct },
+
+    // `null` (#132): equal only to itself, comparable with every type, falsy.
+    .{ .src = "brr n = null; brr a = n == null; brr b = null != null; brr c = 1 == null; brr d = null != \"x\"; brr e = [] == null; brr f = n; f = 1;", .expect = &.{ .{ "n", "null" }, .{ "a", "true" }, .{ "b", "false" }, .{ "c", "false" }, .{ "d", "true" }, .{ "e", "false" }, .{ "f", "1" } } },
+    .{ .src = "struct P { x, } brr p = P { x: null }; brr a = p.x == null; brr b = p == null; brr t = 0; if (null) { t = 1; } else { t = 2; }", .expect = &.{ .{ "a", "true" }, .{ "b", "false" }, .{ "t", "2" } } },
+    .{ .src = "fn find(arr, x) { for (v in arr) { if (v == x) { return v; } } return null; } if (find([1, 2, 3], 5) == null) { println(\"not found\"); } println(find([1, 2, 3], 2), null);", .output = "not found\n2 null\n" },
+    .{ .src = "brr a = null + 1;", .diagnostic = .invalid_binary_operands },
+    .{ .src = "brr a = null < 1;", .diagnostic = .invalid_binary_operands },
+    .{ .src = "brr a = -null;", .diagnostic = .invalid_unary_operand },
+    .{ .src = "brr n = null; brr a = n.x;", .diagnostic = .member_access_on_non_struct },
+    .{ .src = "brr n = null; brr a = n[0];", .diagnostic = .not_indexable },
+    .{ .src = "brr n = null; brr a = n();", .diagnostic = .not_callable },
 
     // Tuples.
     .{ .src = "brr t = (1, \"two\", 3); brr x = t.1;", .expect = &.{ .{ "t", "(1, two, 3)" }, .{ "x", "two" } } },

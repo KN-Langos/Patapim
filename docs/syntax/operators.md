@@ -26,6 +26,8 @@ Patapim provides a comprehensive set of operators for performing operations on v
 <=  Less or equal         (5 <= 3 → false)
 ```
 
+`==` and `!=` compare numbers with numbers, and strings and booleans with values of the same type. Any value can be compared with `null`. Other combinations, like `1 == "1"`, are an error.
+
 ### 3. Logical Operators
 ```
 &&/and  Logical AND          (true && false → false)

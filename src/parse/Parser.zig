@@ -819,6 +819,10 @@ pub fn parseAtom(self: *Self) !usize {
             if (next.type == .DOT or next.type == .LEFT_SQUARE) return try self.parsePostfix(string);
             return string;
         },
+        .KW_NULL => try self.tree.addNode(.{
+            .span = token.span,
+            .kind = .null_literal,
+        }),
         .KW_TRUE, .KW_FALSE => try self.tree.addNode(.{
             .span = token.span,
             .kind = .{ .boolean_literal = token.type == .KW_TRUE },

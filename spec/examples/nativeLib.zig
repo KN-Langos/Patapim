@@ -8,7 +8,7 @@ pub const RuntimeValue = union(enum) {
     Boolean: bool,
     String: []const u8,
     Array: std.ArrayList(RuntimeValue),
-    Void: void,
+    Null: void,
 };
 
 export fn add(args: [*]const RuntimeValue, args_len: usize, result: *RuntimeValue) callconv(.C) void {

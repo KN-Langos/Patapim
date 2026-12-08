@@ -40,7 +40,7 @@ for (c in "hi") {
 | `s.contains(sub)` | whether `sub` occurs in `s` | `"hello".contains("ell")` → `true` |
 | `s.startsWith(prefix)` | whether `s` starts with `prefix` | `"hello".startsWith("he")` → `true` |
 | `s.endsWith(suffix)` | whether `s` ends with `suffix` | `"hello".endsWith("lo")` → `true` |
-| `s.indexOf(sub)` | index of the first `sub`, or `-1` | `"hello".indexOf("l")` → `2` |
+| `s.indexOf(sub)` | index of the first `sub`, or `null` | `"hello".indexOf("l")` → `2` |
 | `s.split(sep)` | array of the parts between each `sep` | `"a,b,,c".split(",")` → `["a", "b", "", "c"]` |
 | `s.trim()` | `s` without leading and trailing whitespace | `"  hi \n".trim()` → `"hi"` |
 | `s.toUpper()` | `s` in upper case | `"Hi 1".toUpper()` → `"HI 1"` |

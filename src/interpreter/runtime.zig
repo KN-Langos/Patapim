@@ -17,7 +17,7 @@ pub const Error = error{
 // They are designed to be flexible and can represent integers, floats, booleans, and strings.
 // The type of a runtime value. Declared separately so types inside `RuntimeValue`
 // (like `IntrinsicFunctionValue.params`) can refer to it.
-pub const ValueType = enum { Integer, Float, Boolean, String, Array, Tuple, Void, Function, NativeFunction, IntrinsicFunction, Struct };
+pub const ValueType = enum { Integer, Float, Boolean, String, Array, Tuple, Null, Function, NativeFunction, IntrinsicFunction, Struct };
 
 pub const RuntimeValue = union(ValueType) {
     Integer: i64,
@@ -26,7 +26,8 @@ pub const RuntimeValue = union(ValueType) {
     String: []const u8,
     Array: *std.ArrayList(RuntimeValue),
     Tuple: []const RuntimeValue,
-    Void: void,
+    // `null`, also the result of a function without `return`.
+    Null: void,
     Function: FunctionValue,
     NativeFunction: NativeFunctionValue,
     IntrinsicFunction: IntrinsicFunctionValue,
@@ -72,7 +73,7 @@ pub const RuntimeValue = union(ValueType) {
                 try string.append(')');
                 return string.toOwnedSlice();
             },
-            .Void => allocator.dupe(u8, "void"),
+            .Null => allocator.dupe(u8, "null"),
             .Function => std.fmt.allocPrint(allocator, "Function with body id {}", .{self.Function.body_id}),
             .NativeFunction => std.fmt.allocPrint(allocator, "Native function: {s} from library.", .{self.NativeFunction.name}),
             .IntrinsicFunction => |ptr| std.fmt.allocPrint(allocator, "Intrinsic function at {*}", .{ptr.ptr}),
