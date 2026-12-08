@@ -5,6 +5,7 @@ const reportz = @import("reportz");
 const common = @import("../common.zig");
 const diagnostics = @import("../diagnostics.zig");
 const ast = @import("../parse/ast.zig");
+const Program = @import("../Program.zig");
 const intrinsics = @import("intrinsics.zig");
 const runtime = @import("runtime.zig");
 
@@ -14,6 +15,7 @@ const control_flow = @import("eval/control_flow.zig");
 const functions = @import("eval/functions.zig");
 const structs = @import("eval/structs.zig");
 const collections = @import("eval/collections.zig");
+const imports = @import("eval/imports.zig");
 pub const evalBinaryExpr = operators.evalBinaryExpr;
 pub const evalUnaryExpr = operators.evalUnaryExpr;
 pub const isTruthy = operators.isTruthy;
@@ -32,6 +34,7 @@ pub const evalMemberAccess = structs.evalMemberAccess;
 pub const evalArrayLiteral = collections.evalArrayLiteral;
 pub const evalTuple = collections.evalTuple;
 pub const evalIndexedAccess = collections.evalIndexedAccess;
+pub const evalImport = imports.evalImport;
 
 allocator: std.mem.Allocator,
 // The tree (file) being evaluated. Calling a function switches to the function's tree,
@@ -62,6 +65,10 @@ return_value: runtime.RuntimeValue = .Null,
 loop_depth: usize = 0,
 // Where `print` and `println` write. Null means stdout.
 output: ?std.io.AnyWriter = null,
+// The loaded files, needed to run imports. Null if the program has no imports.
+program: ?*const Program = null,
+// Imported files that already ran, so each runs only once.
+modules: std.AutoHashMapUnmanaged(*const Program.Module, runtime.ModuleValue) = .empty,
 
 pub const Self = @This();
 const LOG = std.log.scoped(.interpreter);
@@ -92,6 +99,7 @@ pub fn deinit(self: *Self) void {
     self.global_env.deinit();
     for (self.captured_envs.items) |env| self.destroyEnv(env);
     self.captured_envs.deinit();
+    self.modules.deinit(self.allocator);
     self.mem_alloc_arena.deinit();
 }
 
@@ -292,6 +300,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         .struct_decl => return try self.evalStructDeclaration(tree, node, env),
         .enum_decl => self.evalEnumDeclaration(tree, node, env),
         .struct_literal => self.evalStructLiteral(tree, node, env),
+        .import => self.evalImport(tree, node_id, node, env),
         else => {
             LOG.warn("Unsupported node type: {s}", .{@tagName(node.kind)});
 
