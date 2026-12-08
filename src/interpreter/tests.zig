@@ -85,6 +85,14 @@ const test_cases = [_]TestCase{
     // Each for-loop iteration has its own loop variable, so closures keep their iteration's value.
     .{ .src = "brr fs = []; for (i in 0 .. 3) { fs.push(() -> { return i; }); } brr r = fs[0]() * 100 + fs[1]() * 10 + fs[2]();", .expect = &.{.{ "r", "12" }} },
     .{ .src = "brr fs = []; for (s in [\"a\", \"b\"]) { fs.push(() -> { return s; }); } brr r = fs[0]() + fs[1]();", .expect = &.{.{ "r", "ab" }} },
+    // Scopes are only created when needed, and for-loop scopes are reused unless captured (#186).
+    // Closures captured in some iterations keep their own value; the next iteration gets a new scope.
+    .{ .src = "brr fs = []; for (i in 0 .. 5) { if (i % 2 == 0) { fs.push(() -> { return i; }); } } brr r = fs[0]() * 100 + fs[1]() * 10 + fs[2]();", .expect = &.{.{ "r", "24" }} },
+    // Reassigning the loop variable doesn't affect the next iteration.
+    .{ .src = "brr s = 0; for (i in 0 .. 3) { s += i; i = 100; } for (x in [1, 2]) { s += x; x = 50; }", .expect = &.{.{ "s", "6" }} },
+    // Blocks that declare names are still scoped; blocks that don't share the enclosing scope invisibly.
+    .{ .src = "if (true) { brr t = 1; } brr t = 2; brr n = 0; while (n < 3) { n += 1; } for (i in 0 .. 3) { brr k = i; }", .expect = &.{ .{ "t", "2" }, .{ "n", "3" } } },
+    .{ .src = "fn f() { if (true) { brr a = 1; } brr a = 2; return a; } brr r = f();", .expect = &.{.{ "r", "2" }} },
     // Parameters shadow outer names; wrong argument counts are reported.
     .{ .src = "brr x = 1; brr f = (x) -> { return x; }; brr r = f(7);", .expect = &.{ .{ "r", "7" }, .{ "x", "1" } } },
     .{ .src = "brr f = (a) -> { return a; }; f(1, 2);", .diagnostic = .argument_count_mismatch },

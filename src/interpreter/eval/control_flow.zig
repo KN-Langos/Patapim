@@ -103,13 +103,22 @@ pub fn evalWhile(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Er
     return .Null;
 }
 
-// Runs one iteration of a for loop. Each iteration has its own loop variable,
-// so closures created in it keep that iteration's value.
-fn evalForIteration(self: *Self, body: usize, env: *runtime.Environment, name: []const u8, value: runtime.RuntimeValue) Self.Error!bool {
-    const iteration_env = try self.newEnv(env);
-    defer self.releaseEnv(iteration_env);
-    try iteration_env.define(name, value, true);
-    return evalLoopBody(self, body, iteration_env);
+// Runs one iteration of a for loop. Each iteration has its own loop variable, so closures
+// created in it keep that iteration's value. `scope` holds the loop variable's scope: it is
+// reused by the next iteration unless a closure captured it, which saves an allocation (#186).
+fn evalForIteration(self: *Self, body: usize, env: *runtime.Environment, scope: *?*runtime.Environment, name: []const u8, value: runtime.RuntimeValue) Self.Error!bool {
+    // A captured scope belongs to the closures now (`captured_envs`); start a new one.
+    if (scope.*) |previous| {
+        if (previous.captured) scope.* = null;
+    }
+    if (scope.*) |reused| {
+        reused.values.getPtr(name).?.value = value;
+    } else {
+        const iteration_env = try self.newEnv(env);
+        scope.* = iteration_env;
+        try iteration_env.define(name, value, true);
+    }
+    return evalLoopBody(self, body, scope.*.?);
 }
 
 pub fn evalForLoop(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
@@ -117,6 +126,9 @@ pub fn evalForLoop(self: *Self, node: ast.Node, env: *runtime.Environment) Self.
     const for_loop_variable = try self.getIdentifierName(for_loop.binding);
 
     const iterable = try self.getNode(for_loop.iterable, node.span);
+
+    var scope: ?*runtime.Environment = null;
+    defer if (scope) |iteration_env| self.releaseEnv(iteration_env);
 
     if (iterable.kind == .binary_operator and iterable.kind.binary_operator.operator == .RANGE) {
         const start_value = try self.evalNode(iterable.kind.binary_operator.left, env);
@@ -130,7 +142,7 @@ pub fn evalForLoop(self: *Self, node: ast.Node, env: *runtime.Environment) Self.
         const end = end_value.Integer;
 
         while (i < end) : (i += 1) {
-            if (!try evalForIteration(self, for_loop.body, env, for_loop_variable, .{ .Integer = i })) break;
+            if (!try evalForIteration(self, for_loop.body, env, &scope, for_loop_variable, .{ .Integer = i })) break;
         }
 
         return .Null;
@@ -143,13 +155,13 @@ pub fn evalForLoop(self: *Self, node: ast.Node, env: *runtime.Environment) Self.
         .Array => |array| {
             const items = array.items;
             for (items) |item| {
-                if (!try evalForIteration(self, for_loop.body, env, for_loop_variable, try self.copyValue(item))) break;
+                if (!try evalForIteration(self, for_loop.body, env, &scope, for_loop_variable, try self.copyValue(item))) break;
             }
         },
         .String => |string| {
             // Each character is a slice of the string itself, so it lives as long as the string.
             for (0..string.len) |i| {
-                if (!try evalForIteration(self, for_loop.body, env, for_loop_variable, .{ .String = string[i .. i + 1] })) break;
+                if (!try evalForIteration(self, for_loop.body, env, &scope, for_loop_variable, .{ .String = string[i .. i + 1] })) break;
             }
         },
         else => return self.report(.invalid_for_iterable, iterable.span, .{@tagName(iterable_value)}),
