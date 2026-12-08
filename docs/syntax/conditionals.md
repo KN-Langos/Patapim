@@ -62,6 +62,39 @@ fn getDiscount(isMember, price) {
 }
 ```
 
+## Switch
+`switch` compares a value with each case in order and runs the first case that matches:
+
+```
+enum Color { RED, GREEN, BLUE, }
+
+fn describe(x) {
+    switch (x) {
+        1, 2 => println("small"),
+        Color.RED => {
+            println("red");
+        }
+        "hi" => println("greeting"),
+        else => println("other"),
+    }
+}
+
+describe(2);           // small
+describe(Color.RED);   // red
+describe(9);           // other
+```
+
+- **Matching:**
+  - A case matches if one of its values equals the subject, as with `==`.
+  - A case can list several values, separated by commas.
+  - The subject is evaluated once. Case values are evaluated in order, only until a case matches.
+  - A value of another type than the subject doesn't match; for `==` comparing different types is an error. Values that `==` can't compare at all, like arrays, are an error.
+- **No fallthrough:** only the matching case runs.
+- **`else`:** runs if no case matches. It is optional, and must be the last case. Without it, a switch where no case matches does nothing.
+- **Case bodies:** a body is either an expression, like `println("small")` or `r = 1`, or a block `{ ... }` with its own scope.
+  - Cases are separated by commas. The comma after a block is optional.
+  - Statements like `return`, `break` or `continue` go in a block: `3 => { break; }`. They apply to the enclosing function or loop, not to the switch.
+
 ## Truthy and Falsy Values
 Patapim evaluates conditions using truthy/falsy rules:
 

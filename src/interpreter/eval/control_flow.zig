@@ -1,8 +1,11 @@
 //! Conditionals and loops.
 
+const std = @import("std");
+
 const ast = @import("../../parse/ast.zig");
 const Self = @import("../Interpreter.zig");
 const runtime = @import("../runtime.zig");
+const operators = @import("operators.zig");
 
 pub fn evalConditional(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const conditional = node.kind.conditional;
@@ -63,6 +66,29 @@ pub fn evalLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtim
     const loop = node.kind.loop;
 
     while (try evalLoopBody(self, tree, loop.body, env)) {}
+    return .Null;
+}
+
+// Runs the first case with a value equal (`==`) to the subject, or the `else` case. No fallthrough.
+pub fn evalSwitch(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const switch_statement = node.kind.switch_statement;
+    const subject = try self.evalNode(tree, switch_statement.subject, env);
+
+    for (switch_statement.cases) |case_id| {
+        const case = tree.getNodeUnsafe(case_id).kind.switch_case;
+        const matches = if (case.values.len == 0) true else for (case.values) |value_id| {
+            const value = try self.evalNode(tree, value_id, env);
+            // Unlike `==`, a value of another type is not an error: it just doesn't match.
+            const equal = operators.valuesEqual(subject, value) orelse if (std.meta.activeTag(subject) != std.meta.activeTag(value)) false else
+                return self.report(.invalid_binary_operands, tree.getNodeUnsafe(value_id).span, .{ "==", @tagName(subject), @tagName(value) });
+            if (equal) break true;
+        } else false;
+
+        if (matches) {
+            _ = try self.evalNode(tree, case.body, env);
+            break;
+        }
+    }
     return .Null;
 }
 

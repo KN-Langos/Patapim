@@ -23,6 +23,30 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
     };
 }
 
+// `left == right`, or null if `==` can't compare them (an error for `==` and `switch`).
+pub fn valuesEqual(left: runtime.RuntimeValue, right: runtime.RuntimeValue) ?bool {
+    // Any value can be compared with `null`; it is equal only to itself.
+    if (left == .Null or right == .Null) return left == .Null and right == .Null;
+    return switch (left) {
+        // An Integer is promoted to Float if the other operand is a Float.
+        .Integer => |l| switch (right) {
+            .Integer => |r| l == r,
+            .Float => |r| @as(f64, @floatFromInt(l)) == r,
+            else => null,
+        },
+        .Float => |l| switch (right) {
+            .Integer => |r| l == @as(f64, @floatFromInt(r)),
+            .Float => |r| l == r,
+            else => null,
+        },
+        .Boolean => |l| if (right == .Boolean) l == right.Boolean else null,
+        .String => |l| if (right == .String) std.mem.eql(u8, l, right.String) else null,
+        // Variants of different enums are never equal.
+        .EnumVariant => |l| if (right == .EnumVariant) l.type == right.EnumVariant.type and l.index == right.EnumVariant.index else null,
+        else => null,
+    };
+}
+
 fn applyBinaryOperator(self: *Self, node: ast.Node, left: runtime.RuntimeValue, right: runtime.RuntimeValue) Self.Error!runtime.RuntimeValue {
     const op = node.kind.binary_operator.operator;
     switch (op) {
@@ -35,17 +59,8 @@ fn applyBinaryOperator(self: *Self, node: ast.Node, left: runtime.RuntimeValue, 
                 else => return error.InvalidTypeForBinaryOperation,
             } };
         },
-        .EQ_EQ, .NOT_EQ => if (left == .Null or right == .Null) {
-            // Any value can be compared with `null`; it is equal only to itself.
-            return .{ .Boolean = (left == .Null and right == .Null) == (op == .EQ_EQ) };
-        } else if (left == .EnumVariant) {
-            if (right != .EnumVariant) return error.InvalidTypeForBinaryOperation;
-            // Variants of different enums are never equal.
-            const equal = left.EnumVariant.type == right.EnumVariant.type and left.EnumVariant.index == right.EnumVariant.index;
-            return .{ .Boolean = equal == (op == .EQ_EQ) };
-        } else if (left == .Boolean or left == .String) {
-            if (std.meta.activeTag(left) != std.meta.activeTag(right)) return error.InvalidTypeForBinaryOperation;
-            const equal = if (left == .Boolean) left.Boolean == right.Boolean else std.mem.eql(u8, left.String, right.String);
+        .EQ_EQ, .NOT_EQ => {
+            const equal = valuesEqual(left, right) orelse return error.InvalidTypeForBinaryOperation;
             return .{ .Boolean = equal == (op == .EQ_EQ) };
         },
         .LOGICAL_AND, .LOGICAL_OR => {

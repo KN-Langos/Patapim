@@ -414,6 +414,41 @@ pub fn visitConditional(self: *Self, tree: *const ast.Tree, span: common.Span, c
     }
 }
 
+pub fn visitSwitchStatement(self: *Self, tree: *const ast.Tree, span: common.Span, switch_statement: ast.Switch, visitee: anytype) !void {
+    _ = visitee;
+
+    try self.writeIndent();
+    try self.writer.print("{}switch{}", .{
+        ansi.Style{ .foreground = .{ .basic = .yellow } },
+        ansi.Style{ .modifiers = .{ .reset = true } },
+    });
+    try self.writeSpan(span);
+    try self.writer.writeByte('(');
+    try self.accept(tree, switch_statement.subject);
+    try self.writer.writeAll(") {\n");
+    self.indent += 4;
+    for (switch_statement.cases) |case_id| {
+        const case = tree.getNodeUnsafe(case_id).kind.switch_case;
+        try self.writeIndent();
+        if (case.values.len == 0) try self.writer.writeAll("else");
+        for (case.values, 0..) |value, i| {
+            if (i != 0) try self.writer.writeAll(", ");
+            try self.accept(tree, value);
+        }
+        try self.writer.writeAll(" => {\n");
+        self.indent += 4;
+        if (tree.getNodeUnsafe(case.body).kind != .code_block) try self.writeIndent();
+        try self.accept(tree, case.body);
+        if (tree.getNodeUnsafe(case.body).kind != .code_block) try self.writer.writeByte('\n');
+        self.indent -= 4;
+        try self.writeIndent();
+        try self.writer.writeAll("}\n");
+    }
+    self.indent -= 4;
+    try self.writeIndent();
+    try self.writer.writeAll("}\n");
+}
+
 pub fn visitLoop(self: *Self, tree: *const ast.Tree, span: common.Span, loop: ast.Loop, visitee: anytype) !void {
     _ = visitee;
 

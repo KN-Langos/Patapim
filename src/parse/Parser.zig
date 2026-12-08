@@ -209,6 +209,7 @@ pub fn parseAnyStatement(self: *Self) Self.Error!usize {
     if (try self.parseMaybeLoop()) |stmt| return stmt;
     if (try self.parseMaybeWhileLoop()) |stmt| return stmt;
     if (try self.parseMaybeDoWhileLoop()) |stmt| return stmt;
+    if (try self.parseMaybeSwitchStatement()) |stmt| return stmt;
     if (try self.parseMaybeForLoop()) |stmt| return stmt;
     if (try self.parseMaybeConditionalStatement()) |stmt| return stmt;
     if (try self.parseMaybeStructDeclStatement()) |stmt| return stmt;
@@ -596,6 +597,51 @@ pub fn parseMaybeDoWhileLoop(self: *Self) !?usize {
             .body = body,
             .do_while = true,
         } },
+    });
+}
+
+// `switch (subject) { 1, 2 => expression, Color.RED => { ... }, else => ... }`
+pub fn parseMaybeSwitchStatement(self: *Self) !?usize {
+    if (try self.maybe(.KW_SWITCH) == null) return null; // This may not be a switch statement.
+    try self.pushSpan();
+    defer _ = self.popSpan();
+
+    _ = try self.expect(.LEFT_PAREN);
+    const subject = try self.parseExpression();
+    _ = try self.expect(.RIGHT_PAREN);
+    _ = try self.expect(.LEFT_CURLY);
+
+    var cases = std.ArrayList(usize).init(self.tree.allocator());
+    var has_else = false;
+    while (try self.maybe(.RIGHT_CURLY) == null) {
+        try self.pushSpanOnNextToken();
+        defer _ = self.popSpan();
+
+        var values = std.ArrayList(usize).init(self.tree.allocator());
+        if (has_else) return self.report(.misplaced_else, self.peekSpan(), .{});
+        if (try self.maybe(.KW_ELSE) != null) {
+            has_else = true;
+        } else while (true) {
+            try values.append(try self.parseExpression());
+            if (try self.maybe(.COMMA) == null) break;
+        }
+        _ = try self.expect(.FAT_ARROW);
+
+        const is_block = (try self.peek()).type == .LEFT_CURLY;
+        const body = if (is_block) try self.parseCodeBlock() else try self.parseExpression();
+        try cases.append(try self.tree.addNode(.{
+            .span = self.peekSpan(),
+            .kind = .{ .switch_case = .{ .values = try values.toOwnedSlice(), .body = body } },
+        }));
+
+        // Cases are separated by commas; after a block the comma is optional.
+        if (try self.maybe(.COMMA) == null and !is_block and (try self.peek()).type != .RIGHT_CURLY)
+            _ = try self.expect(.COMMA);
+    }
+
+    return try self.tree.addNode(.{
+        .span = self.peekSpan(),
+        .kind = .{ .switch_statement = .{ .subject = subject, .cases = try cases.toOwnedSlice() } },
     });
 }
 
@@ -1573,6 +1619,48 @@ test "Parse do-while loop statement" {
         var bad_parser = Self.init(std.testing.allocator, &bad_lexer);
         defer bad_parser.deinit(true);
         if (bad_parser.parseMaybeDoWhileLoop()) |_| return error.TestExpectedError else |_| {}
+    }
+}
+
+test "Parse switch statement" {
+    const source = "switch (x) { 1, 2 => a(), Color.RED => { b(); } \"s\" => c(), else => d() }";
+    var lexer: Lexer = .{ .source = source };
+    var parser = Self.init(std.testing.allocator, &lexer);
+    defer parser.deinit(true);
+
+    const node = parser.tree.getNode((try parser.parseMaybeSwitchStatement()).?).?;
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = source.len }, node.span);
+    const cases = node.kind.switch_statement.cases;
+    try std.testing.expectEqual(4, cases.len);
+    const values = [_]usize{ 2, 1, 1, 0 }; // The `else` case has no values.
+    for (cases, values) |case_id, count| {
+        try std.testing.expectEqual(count, parser.tree.getNode(case_id).?.kind.switch_case.values.len);
+    }
+    // A block body is a code block; the others are expressions.
+    try std.testing.expect(parser.tree.getNode(parser.tree.getNode(cases[1]).?.kind.switch_case.body).?.kind == .code_block);
+
+    // Empty switch, and a trailing comma.
+    for ([_][]const u8{ "switch (x) {}", "switch (x) { 1 => a(), }" }) |good| {
+        var good_lexer: Lexer = .{ .source = good };
+        var good_parser = Self.init(std.testing.allocator, &good_lexer);
+        defer good_parser.deinit(true);
+        _ = (try good_parser.parseMaybeSwitchStatement()).?;
+    }
+
+    // Missing `,` between expression cases, missing `=>`, statement bodies, and a misplaced `else`.
+    const bad_cases = [_]struct { []const u8, ?diagnostics.Parser }{
+        .{ "switch (x) { 1 => a() 2 => b() }", null },
+        .{ "switch (x) { 1 a() }", null },
+        .{ "switch (x) { 1 => break, }", .expected_expression_atom },
+        .{ "switch (x) { else => a(), 1 => b() }", .misplaced_else },
+        .{ "switch (x) { else => a(), else => b() }", .misplaced_else },
+    };
+    inline for (bad_cases) |bad| {
+        var bad_lexer: Lexer = .{ .source = bad[0] };
+        var bad_parser = Self.init(std.testing.allocator, &bad_lexer);
+        defer bad_parser.deinit(true);
+        if (bad_parser.parseMaybeSwitchStatement()) |_| return error.TestExpectedError else |_| {}
+        if (bad[1]) |expected| try std.testing.expectEqualStrings(diagnostics.code(expected), bad_parser.diagnostic_log.getLast().code.?);
     }
 }
 

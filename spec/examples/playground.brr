@@ -108,5 +108,9 @@ brr anonStruct = #{
 // Lambda/Closures 
 (a, b)  -> { ... }
 
-// switch
-TODO
+// switch: first matching case runs, no fallthrough, optional `else` last
+switch (x) {
+    1, 2 => println("small"),
+    Color.RED => { println("red"); }
+    else => println("other"),
+}
