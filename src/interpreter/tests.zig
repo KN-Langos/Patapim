@@ -76,7 +76,7 @@ fn runTestCase(case: TestCase) !void {
     var interpreter = try Interpreter.init(alloc, &parser.tree, "test");
     defer interpreter.deinit();
 
-    Interpreter.flow_control = .NOTHING; // ponytail: global state leaks between runs until #118.
+    Interpreter.flow_control = .NOTHING; // Global state leaks between runs until #118.
     interpreter.interpret(module) catch |err| {
         const expected = case.err orelse return err;
         try std.testing.expectEqual(expected, err);
