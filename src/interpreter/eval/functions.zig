@@ -47,11 +47,11 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             defer self.releaseEnv(func_env);
 
             for (fun.parameters, 0..) |param_name, i| {
-                const arg = try self.evalNode(tree, func_call.arguments[i], env);
+                const arg = try self.copyValue(try self.evalNode(tree, func_call.arguments[i], env));
                 try func_env.define(param_name, arg, true);
             }
-            if (env.this_context) |this|
-                try func_env.define("this", this, false);
+            if (fun.this) |this|
+                try func_env.define("this", .{ .Struct = this }, fun.this_mutable);
 
             // Loops of the caller don't enclose the function body.
             const caller_loop_depth = self.loop_depth;
@@ -73,7 +73,8 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
                 args[i] = arg;
             }
 
-            result = try fun.ptr(env.this_context, args, self);
+            const this: ?runtime.RuntimeValue = if (fun.this) |array| .{ .Array = array } else null;
+            result = try fun.ptr(this, args, self);
         },
 
         .NativeFunction => |native_fn| {
@@ -113,7 +114,6 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
         else => return self.report(.not_callable, node.span, .{}),
     }
 
-    env.this_context = result;
     return result;
 }
 

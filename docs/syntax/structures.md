@@ -41,6 +41,30 @@ brr sum = point.sum(); // 25 (5 + 20)
 ```
 
 
+## Structures Are Values
+Assigning a structure, passing it to a function, or storing it in an array or another structure makes a copy. Changing the copy doesn't change the original:
+
+```
+brr a = Point { x: 1, y: 2 };
+brr b = a;
+b.x = 10;     // a.x is still 1
+
+fn move(p) { p.x = 0; }
+move(a);      // a.x is still 1
+```
+
+Methods work on the structure they are called on, so `this.x = 0` inside a method changes it.
+
+A `const` structure can't be changed at all: neither its fields (also nested ones) nor through methods that change `this`.
+
+```
+const origin = Point { x: 0, y: 0 };
+origin.x = 1;      // error: Cannot assign to immutable variable 'origin'.
+brr s = origin.sum(); // fine: `sum` doesn't change `this`
+```
+
+Arrays are references, also inside a structure: copying a structure shares the arrays in its fields.
+
 ## Common Use Cases
 ### 1. Complex Data Entities
 ```

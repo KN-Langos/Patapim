@@ -13,10 +13,8 @@ pub const builtins = std.StaticStringMap(runtime.IntrinsicFunctionValue).initCom
 });
 
 pub fn arrayPush(this: ?runtime.RuntimeValue, values: []const runtime.RuntimeValue, interpreter: *Interpreter) Error!runtime.RuntimeValue {
-    _ = interpreter;
     var array = this.?.Array;
-    // TODO: Handle errors.
-    try array.appendSlice(values);
+    for (values) |value| try array.append(try interpreter.copyValue(value));
     return .Void;
 }
 

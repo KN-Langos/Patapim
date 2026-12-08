@@ -112,7 +112,7 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
         .Array => |array| {
             const items = array.items;
             for (items) |item| {
-                try loop_env.set(for_loop_variable, item);
+                try loop_env.set(for_loop_variable, try self.copyValue(item));
                 if (!try evalLoopBody(self, tree, for_loop.body, loop_env)) break;
             }
         },

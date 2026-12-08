@@ -15,7 +15,7 @@ pub fn evalArrayLiteral(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
     return_array.* = .init(alloc);
 
     for (array_literal.elements) |element| {
-        try return_array.append(try self.evalNode(tree, element, env));
+        try return_array.append(try self.copyValue(try self.evalNode(tree, element, env)));
     }
 
     if (array_literal.spread == null) {
@@ -34,7 +34,7 @@ pub fn evalTuple(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runti
     const elements = try self.mem_alloc_arena.allocator().alloc(runtime.RuntimeValue, count);
 
     for (tuple.expressions, 0..) |expr_id, i| {
-        elements[i] = try self.evalNode(tree, expr_id, env);
+        elements[i] = try self.copyValue(try self.evalNode(tree, expr_id, env));
     }
 
     return runtime.RuntimeValue{ .Tuple = elements };
@@ -59,6 +59,5 @@ pub fn evalIndexedAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env
     const usize_index: usize = @intCast(index.Integer);
 
     const value = target.Array.items[usize_index];
-    env.this_context = value;
     return value;
 }
