@@ -218,9 +218,10 @@ pub fn evalNode(self: *Self, node_id: usize, env: *runtime.Environment) Self.Err
             return .Null;
         },
         .code_block => |code_block| {
-            // Every block has its own scope.
-            const block_env = try self.newEnv(env);
-            defer self.releaseEnv(block_env);
+            // A block has its own scope only if it declares something. Most loop and `if` bodies
+            // don't, and running them in the enclosing scope saves an allocation per run (#186).
+            const block_env = if (self.declaresNames(code_block)) try self.newEnv(env) else env;
+            defer if (block_env != env) self.releaseEnv(block_env);
 
             for (code_block) |stmt_id| {
                 _ = try self.evalNode(stmt_id, block_env);
@@ -384,6 +385,15 @@ pub fn define(self: *Self, env: *runtime.Environment, name: []const u8, value: r
         error.VariableAlreadyDeclared => return self.report(.already_declared, span, .{name}),
         else => return err,
     };
+}
+
+// Whether any of `statements` declares a name in the scope it runs in.
+fn declaresNames(self: *const Self, statements: []const usize) bool {
+    for (statements) |statement| switch (self.tree.getNodeUnsafe(statement).kind) {
+        .variable, .constant, .function_def, .struct_decl, .enum_decl, .native_function_decl, .import => return true,
+        else => {},
+    };
+    return false;
 }
 
 // Structs are values: anything that stores a value (a variable, argument, field,
