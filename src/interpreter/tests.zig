@@ -345,7 +345,7 @@ const ImportCase = struct {
     file: ?[]const u8 = null, // File the diagnostic is in, if not `main.brr`.
 };
 
-const lib = "fn add(a, b) { return a + b; } const PI = 3; struct P { x, fn get() { return this.x; } } enum C { A, B, }";
+const lib = "pub fn add(a, b) { return a + b; } pub const PI = 3; pub struct P { x, fn get() { return this.x; } } pub enum C { A, B, }";
 
 const import_cases = [_]ImportCase{
     // Plain imports copy the exports: functions, constants, structs and enums.
@@ -353,13 +353,22 @@ const import_cases = [_]ImportCase{
     // `as` imports give a namespace.
     .{ .files = &.{ .{ "lib.brr", lib }, .{ "main.brr", "import \"lib.brr\" as lib; brr r = lib.add(1, 2); brr p = lib.P { x: 5 }; brr g = p.get(); brr c = lib.C.A;" } }, .expect = &.{ .{ "r", "3" }, .{ "g", "5" }, .{ "c", "C.A" } } },
     // An imported file's functions use its own top-level scope, and namespaces show its current values.
-    .{ .files = &.{ .{ "lib.brr", "brr count = 0; fn inc() { count += 1; return count; }" }, .{ "main.brr", "import \"lib.brr\" as lib; lib.inc(); brr n = lib.inc(); brr live = lib.count;" } }, .expect = &.{ .{ "n", "2" }, .{ "live", "2" } } },
+    .{ .files = &.{ .{ "lib.brr", "pub brr count = 0; pub fn inc() { count += 1; return count; }" }, .{ "main.brr", "import \"lib.brr\" as lib; lib.inc(); brr n = lib.inc(); brr live = lib.count;" } }, .expect = &.{ .{ "n", "2" }, .{ "live", "2" } } },
     // Each file runs once, however often it is imported.
-    .{ .files = &.{ .{ "lib.brr", "println(\"loaded\"); fn f() { return 1; }" }, .{ "a.brr", "import \"lib.brr\" as lib; fn g() { return lib.f(); }" }, .{ "main.brr", "import \"lib.brr\"; import \"a.brr\"; import \"lib.brr\" as again; brr r = f() + g() + again.f();" } }, .expect = &.{.{ "r", "3" }}, .output = "loaded\n" },
+    .{ .files = &.{ .{ "lib.brr", "println(\"loaded\"); pub fn f() { return 1; }" }, .{ "a.brr", "import \"lib.brr\" as lib; pub fn g() { return lib.f(); }" }, .{ "main.brr", "import \"lib.brr\"; import \"a.brr\"; import \"lib.brr\" as again; brr r = f() + g() + again.f();" } }, .expect = &.{.{ "r", "3" }}, .output = "loaded\n" },
     // Paths are relative to the importing file.
-    .{ .files = &.{ .{ "sub/b.brr", "fn b() { return 2; }" }, .{ "sub/a.brr", "import \"b.brr\"; fn a() { return b() * 10; }" }, .{ "main.brr", "import \"sub/a.brr\"; brr r = a();" } }, .expect = &.{.{ "r", "20" }} },
+    .{ .files = &.{ .{ "sub/b.brr", "pub fn b() { return 2; }" }, .{ "sub/a.brr", "import \"b.brr\"; pub fn a() { return b() * 10; }" }, .{ "main.brr", "import \"sub/a.brr\"; brr r = a();" } }, .expect = &.{.{ "r", "20" }} },
     // Names a file imported are not passed on to files importing it.
-    .{ .files = &.{ .{ "lib.brr", lib }, .{ "mid.brr", "import \"lib.brr\"; fn mid() { return add(1, 1); }" }, .{ "main.brr", "import \"mid.brr\"; brr r = mid(); brr s = add(1, 1);" } }, .code = diagnostics.code(diagnostics.Analysis.unknown_variable) },
+    .{ .files = &.{ .{ "lib.brr", lib }, .{ "mid.brr", "import \"lib.brr\"; pub fn mid() { return add(1, 1); }" }, .{ "main.brr", "import \"mid.brr\"; brr r = mid(); brr s = add(1, 1);" } }, .code = diagnostics.code(diagnostics.Analysis.unknown_variable) },
+    // Only `pub` definitions are exported; private ones still work inside their file (#159).
+    .{ .files = &.{ .{ "lib.brr", "fn helper() { return 2; } pub fn twice(x) { return x * helper(); }" }, .{ "main.brr", "import \"lib.brr\" as lib; import \"lib.brr\"; brr r = lib.twice(3) + twice(1);" } }, .expect = &.{.{ "r", "8" }} },
+    .{ .files = &.{ .{ "lib.brr", "fn helper() { return 2; }" }, .{ "main.brr", "import \"lib.brr\" as lib; brr r = lib.helper();" } }, .code = diagnostics.code(diagnostics.Interpreter.private_module_member) },
+    .{ .files = &.{ .{ "lib.brr", "fn helper() { return 2; }" }, .{ "main.brr", "import \"lib.brr\"; brr r = helper();" } }, .code = diagnostics.code(diagnostics.Analysis.unknown_variable) },
+    .{ .files = &.{ .{ "lib.brr", "struct S { x, }" }, .{ "main.brr", "import \"lib.brr\" as lib; brr s = lib.S { x: 1 };" } }, .code = diagnostics.code(diagnostics.Interpreter.unknown_struct_type) },
+    // `pub` is only allowed before top-level definitions.
+    .{ .files = &.{.{ "main.brr", "fn f() { pub brr x = 1; }" }}, .code = diagnostics.code(diagnostics.Parser.misplaced_pub) },
+    .{ .files = &.{.{ "main.brr", "pub println(1);" }}, .code = diagnostics.code(diagnostics.Parser.misplaced_pub) },
+    .{ .files = &.{.{ "main.brr", "pub pub fn f() { }" }}, .code = diagnostics.code(diagnostics.Parser.misplaced_pub) },
     // Errors.
     .{ .files = &.{ .{ "a.brr", "import \"main.brr\";" }, .{ "main.brr", "import \"a.brr\";" } }, .code = diagnostics.code(diagnostics.Analysis.import_cycle), .file = "a.brr" },
     .{ .files = &.{.{ "main.brr", "import \"main.brr\";" }}, .code = diagnostics.code(diagnostics.Analysis.import_cycle) },
@@ -368,7 +377,7 @@ const import_cases = [_]ImportCase{
     .{ .files = &.{ .{ "lib.brr", lib }, .{ "main.brr", "fn add() { } import \"lib.brr\";" } }, .code = diagnostics.code(diagnostics.Interpreter.import_conflict) },
     .{ .files = &.{ .{ "lib.brr", lib }, .{ "main.brr", "import \"lib.brr\" as lib; brr x = lib.nope;" } }, .code = diagnostics.code(diagnostics.Interpreter.unknown_module_member) },
     // Runtime errors inside an imported file are reported in that file.
-    .{ .files = &.{ .{ "lib.brr", "fn bad() { return 1 / 0; }" }, .{ "main.brr", "import \"lib.brr\"; bad();" } }, .code = diagnostics.code(diagnostics.Interpreter.division_by_zero), .file = "lib.brr" },
+    .{ .files = &.{ .{ "lib.brr", "pub fn bad() { return 1 / 0; }" }, .{ "main.brr", "import \"lib.brr\"; bad();" } }, .code = diagnostics.code(diagnostics.Interpreter.division_by_zero), .file = "lib.brr" },
 };
 
 fn runImportCase(case: ImportCase) !void {

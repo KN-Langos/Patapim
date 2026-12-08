@@ -77,6 +77,8 @@ pub const NodeKind = union(enum) {
 pub const Module = struct {
     name: ?NodeId = null, // For named imports.
     body: NodeId,
+    // Top-level definitions marked `pub`: what other files can import.
+    public: []const NodeId = &.{},
 };
 
 // Import statement. This is equivalent to one of the examples below:

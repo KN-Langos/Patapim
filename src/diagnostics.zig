@@ -108,6 +108,7 @@ pub const Parser = enum(u16) {
     expected_statement = 2,
     expected_expression_atom = 3,
     empty_parentheses = 4,
+    misplaced_pub = 5,
 
     pub const prefix = "P";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .magenta };
@@ -118,6 +119,7 @@ pub const Parser = enum(u16) {
             .expected_statement => .{ .message = "Expected statement, but found something else.", .label = "Found this instead.", .err = error.ExpectedStatement },
             .expected_expression_atom => .{ .message = "Expected an expression atom.", .label = "Found this instead.", .err = error.ExpectedExpressionAtom },
             .empty_parentheses => .{ .message = "Unexpected empty parentheses.", .label = "Found empty parentheses.", .err = error.UnexpectedToken },
+            .misplaced_pub => .{ .message = "'pub' is only allowed before a top-level fn, struct, enum, const, brr or native declaration.", .label = "Not allowed here.", .err = error.UnexpectedToken },
         };
     }
 };
@@ -176,6 +178,7 @@ pub const Interpreter = enum(u16) {
     import_conflict = 35,
     import_not_loaded = 36,
     unknown_module_member = 37,
+    private_module_member = 38,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -217,6 +220,7 @@ pub const Interpreter = enum(u16) {
             .import_conflict => .{ .message = "Cannot import '{s}': a value with that name already exists here.", .label = "Name already defined.", .err = error.RuntimeError },
             .import_not_loaded => .{ .message = "This import was not loaded. Imports must be at the top level of a file.", .label = "Not loaded.", .err = error.RuntimeError },
             .unknown_module_member => .{ .message = "Module '{s}' has no '{s}'.", .label = "Not in this module.", .err = error.RuntimeError },
+            .private_module_member => .{ .message = "'{s}' in module '{s}' is not public. Mark it `pub` to import it.", .label = "Not public.", .err = error.RuntimeError },
         };
     }
 };

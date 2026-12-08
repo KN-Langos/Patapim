@@ -4,8 +4,8 @@ A program can be split into several files. `import` makes the definitions of ano
 
 ```
 // lib/math.brr
-fn square(x) { return x * x; }
-const TAU = 6;
+pub fn square(x) { return x * x; }
+pub const TAU = 6;
 ```
 
 ```
@@ -29,7 +29,21 @@ println(square(3));   // 9
 Importing a name that is already defined in the importing file is an error. Use the `as` form to avoid clashes.
 
 ## What a File Exports
-Every top-level definition: functions, structures, enums, constants, variables and native functions.
+Only top-level definitions marked **`pub`**: functions, structures, enums, constants, variables and native functions. Everything else stays private to the file, but can still be used by its own functions:
+
+```
+// lib/math.brr
+fn clamp01(x) { if (x < 0) { return 0; } if (x > 1) { return 1; } return x; }
+pub fn smooth(x) { brr t = clamp01(x); return t * t * (3 - 2 * t); }
+```
+
+```
+import "lib/math.brr" as math;
+math.smooth(0.5);    // fine
+math.clamp01(2);     // error: 'clamp01' in module 'lib/math.brr' is not public
+```
+
+`pub` is only allowed before a top-level definition. Methods of a public structure or enum are available wherever the structure or enum is.
 
 Names a file imported itself are **not** passed on. If `a.brr` imports `lib.brr`, a file importing `a.brr` doesn't see the definitions of `lib.brr`; it has to import `lib.brr` itself.
 

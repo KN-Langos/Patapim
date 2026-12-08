@@ -162,13 +162,22 @@ fn expectIdentifier(self: *Self) !usize {
 pub fn parseWholeSource(self: *Self) !usize {
     var module_statements = std.ArrayList(usize).init(self.tree.allocator());
     errdefer module_statements.deinit(); // This function may fail early.
+    var public = std.ArrayList(usize).init(self.tree.allocator());
+    errdefer public.deinit();
 
     try self.pushSpanOnNextToken();
     defer _ = self.popSpan(); // We do not need to keep this span on stack after error.
 
     while ((try self.peek()).type != .EOF) {
+        // `pub` is only valid here, before a top-level definition.
+        const pub_token = try self.maybe(.KW_PUB);
         const stmt = try self.parseAnyStatement();
         try module_statements.append(stmt);
+
+        if (pub_token) |token| switch (self.tree.getNodeUnsafe(stmt).kind) {
+            .variable, .constant, .function_def, .struct_decl, .enum_decl, .native_function_decl => try public.append(stmt),
+            else => return self.report(.misplaced_pub, token.span, .{}),
+        };
     }
 
     const body = try self.tree.addNode(.{
@@ -177,7 +186,7 @@ pub fn parseWholeSource(self: *Self) !usize {
     });
     return try self.tree.addNode(.{
         .span = self.peekSpan(),
-        .kind = .{ .module = .{ .body = body } },
+        .kind = .{ .module = .{ .body = body, .public = try public.toOwnedSlice() } },
     });
 }
 
@@ -187,6 +196,10 @@ pub fn parseWholeSource(self: *Self) !usize {
 pub fn parseAnyStatement(self: *Self) Self.Error!usize {
     try self.pushSpanOnNextToken();
     defer _ = self.popSpan(); // We need span only in case of an error.
+
+    // `pub` before a top-level definition is handled by `parseWholeSource`.
+    const next = try self.peek();
+    if (next.type == .KW_PUB) return self.report(.misplaced_pub, next.span, .{});
 
     if (try self.parseMaybeImportStatement()) |stmt| return stmt;
     if (try self.parseMaybeFunctionDefStatement()) |stmt| return stmt;

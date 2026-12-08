@@ -208,8 +208,9 @@ pub fn evalMemberAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
     if (target == .Module) {
         const module = target.Module;
         const name = member.kind.identifier;
-        if (module.hasExport(name)) {
-            if (module.env.values.get(name)) |binding| return binding.value;
+        if (module.env.values.get(name)) |binding| {
+            if (module.hasExport(name)) return binding.value;
+            return self.report(.private_module_member, node.span, .{ name, module.path });
         }
         return self.report(.unknown_module_member, node.span, .{ module.path, name });
     }

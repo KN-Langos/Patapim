@@ -25,7 +25,7 @@ pub const Module = struct {
     root: usize = undefined, // Set once the file is parsed.
     metadata: ?Metadata = null, // Set once the file is analyzed.
     diagnostic_arena: std.heap.ArenaAllocator, // Analysis diagnostics.
-    // Names of this file's own top-level definitions: what other files import from it.
+    // Names of this file's own `pub` top-level definitions: what other files import from it.
     // Names it imported itself are not included, so they aren't passed on.
     exports: []const []const u8 = &.{},
     // Files imported by this one, by the ID of their `import` node.
@@ -226,10 +226,10 @@ fn topLevelStatements(tree: *const ast.Tree, root: usize) []const usize {
     return tree.getNodeUnsafe(body).kind.code_block;
 }
 
-// Names of the top-level definitions of a file.
+// Names of the `pub` top-level definitions of a file.
 fn exportedNames(tree: *ast.Tree, root: usize) ![]const []const u8 {
     var names = std.ArrayList([]const u8).init(tree.allocator());
-    for (topLevelStatements(tree, root)) |statement_id| {
+    for (tree.getNodeUnsafe(root).kind.module.public) |statement_id| {
         const name_id = switch (tree.getNodeUnsafe(statement_id).kind) {
             .variable => |variable| variable.name,
             .constant => |constant| constant.name,
