@@ -241,7 +241,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
                     } };
                 }
             } else if (target == .Tuple and member.kind == .integer_literal) {
-                if (member.kind.integer_literal > target.Tuple.len) {
+                if (member.kind.integer_literal >= target.Tuple.len) {
                     return self.reportError(
                         "I013",
                         "Tuple index out of bounds: {d}.",
@@ -545,7 +545,7 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
                 );
             }
 
-            if (index.Integer < 0 or index.Integer > array.Array.items.len) {
+            if (index.Integer < 0 or index.Integer >= array.Array.items.len) {
                 return self.reportError(
                     "I011",
                     "Index out of bounds {d}.",
@@ -679,12 +679,12 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
             switch (left_value) {
                 .Integer => |li| switch (right_value) {
                     .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Integer = @divTrunc(li, ri) },
-                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = @divTrunc(@as(f64, @floatFromInt(li)), rf) },
+                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = @as(f64, @floatFromInt(li)) / rf },
                     else => return error.InvalidTypeForBinaryOperation,
                 },
                 .Float => |lf| switch (right_value) {
-                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Float = @divTrunc(lf, @as(f64, @floatFromInt(ri))) },
-                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = @divTrunc(lf, rf) },
+                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Float = lf / @as(f64, @floatFromInt(ri)) },
+                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = lf / rf },
                     else => return error.InvalidTypeForBinaryOperation,
                 },
                 else => return error.InvalidTypeForBinaryOperation,
@@ -931,13 +931,10 @@ pub fn evalUnaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *r
             };
             break :blk .{ .Integer = ~operand_int };
         },
-        .SUBTRACT => blk: {
-            const operand_int = switch (operand_value) {
-                .Integer => |i| i,
-                .Float => |f| @as(i64, @intFromFloat(f)),
-                else => return error.InvalidTypeForBinaryOperation,
-            };
-            break :blk .{ .Integer = -operand_int };
+        .SUBTRACT => switch (operand_value) {
+            .Integer => |i| .{ .Integer = -i },
+            .Float => |f| .{ .Float = -f },
+            else => return error.InvalidTypeForBinaryOperation,
         },
         // INCREMENT: This is a placeholder for increment operator.
         // DECREMENT: This is a placeholder for decrement operator.
@@ -1027,7 +1024,7 @@ pub fn evalNativeFunctionDeclaration(self: *Self, tree: *const ast.Tree, node: a
     const symbol_name_with_null = try std.mem.concat(self.allocator, u8, &[_][]const u8{ symbol_name, "\x00" });
     defer self.allocator.free(symbol_name_with_null);
 
-    const fn_ptr = library.lookup(*const fn (*const runtime.RuntimeValue, usize, *runtime.RuntimeValue) callconv(.C) void, symbol_name_with_null[0 .. symbol_name_with_null.len - 1 :0]) orelse return self.reportError(
+    const fn_ptr = library.lookup(*const fn ([*]const runtime.RuntimeValue, usize, *runtime.RuntimeValue) callconv(.C) void, symbol_name_with_null[0 .. symbol_name_with_null.len - 1 :0]) orelse return self.reportError(
         "I017",
         "Failed to load native function '{s}' from library '{s}'.",
         .{ symbol_name, parsed_abi.lib },
@@ -1054,9 +1051,7 @@ pub fn evalNativeFunctionDeclaration(self: *Self, tree: *const ast.Tree, node: a
         .fn_ptr = fn_ptr,
     };
 
-    const fn_key = try std.fmt.allocPrint(self.mem_alloc_arena.allocator(), "{s}/{}", .{ func_name, native_function_decl.parameters.len });
-
-    try env.define(fn_key, .{ .NativeFunction = native_function_value }, false);
+    try env.define(func_name, .{ .NativeFunction = native_function_value }, false);
     return .{ .NativeFunction = native_function_value };
 }
 
@@ -1155,7 +1150,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             }
 
             // Call the native function.
-            native_fn.fn_ptr(&args[0], args.len, &result);
+            native_fn.fn_ptr(args.ptr, args.len, &result);
         },
 
         else => return self.reportError(
@@ -1247,7 +1242,7 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
         const start_value = try self.evalNode(tree, iterable.kind.binary_operator.left, env);
         const end_value = try self.evalNode(tree, iterable.kind.binary_operator.right, env);
 
-        if (start_value != .Integer and end_value != .Integer) {
+        if (start_value != .Integer or end_value != .Integer) {
             return self.reportError(
                 "I003",
                 "Range start and end values must be an integer, found: {s} and {s}",
@@ -1479,7 +1474,7 @@ pub fn evalIndexedAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env
         );
     }
 
-    if (index.Integer < 0 or index.Integer > target.Array.items.len) {
+    if (index.Integer < 0 or index.Integer >= target.Array.items.len) {
         return self.reportError(
             "I011",
             "Index out of bounds {d}.",

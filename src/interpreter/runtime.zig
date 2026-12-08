@@ -46,14 +46,10 @@ pub const RuntimeValue = union(enum) {
                     const element_string = try toString(element, allocator);
                     defer allocator.free(element_string);
 
+                    if (index != 0) try string.append(',');
                     try string.appendSlice(element_string);
-
-                    if (index != self.Array.items.len - 1) {
-                        try string.append(',');
-                    } else {
-                        try string.append(']');
-                    }
                 }
+                try string.append(']');
                 return string.toOwnedSlice();
             },
             .Tuple => |tuple| {
@@ -119,7 +115,7 @@ pub const FunctionValue = struct {
 pub const NativeFunctionValue = struct {
     name: []const u8, // The name of the native function.
     parameters: []const Arg, // The parameters of the native function.
-    fn_ptr: *const fn (*const RuntimeValue, usize, *RuntimeValue) callconv(.C) void,
+    fn_ptr: *const fn ([*]const RuntimeValue, usize, *RuntimeValue) callconv(.C) void,
 
     pub const Arg = struct {
         name: []const u8,

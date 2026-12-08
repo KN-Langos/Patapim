@@ -31,6 +31,11 @@ const test_cases = [_]TestCase{
     .{ .src = "brr a = 2 + 3 * 4; brr b = (2 + 3) * 4; brr c = 7 / 2; brr d = 7 % 3; brr e = 10 - 2 - 3;", .expect = &.{ .{ "a", "14" }, .{ "b", "20" }, .{ "c", "3" }, .{ "d", "1" }, .{ "e", "5" } } },
     // Floats compared in-language, as float formatting is not final (#117).
     .{ .src = "brr a = 1 + 0.5 == 1.5; brr b = 2 * 1.5 == 3;", .expect = &.{ .{ "a", "true" }, .{ "b", "true" } } },
+    // Division with a float operand doesn't truncate (#104); integer division still does.
+    .{ .src = "brr a = 7.0 / 2.0; brr b = 7 / 2.0; brr c = 7.0 / 2; brr d = -7 / 2;", .expect = &.{ .{ "a", "3.5" }, .{ "b", "3.5" }, .{ "c", "3.5" }, .{ "d", "-3" } } },
+    .{ .src = "brr a = 1.0 / 0.0;", .err = error.DivisionByZero },
+    // Unary minus keeps the operand's type (#105).
+    .{ .src = "brr a = -1.5; brr b = -(2.5 * 2); brr c = -3; brr d = -a;", .expect = &.{ .{ "a", "-1.5" }, .{ "b", "-5" }, .{ "c", "-3" }, .{ "d", "1.5" } } },
     .{ .src = "brr a = 6 & 3; brr b = 6 | 3; brr c = 6 ^ 3; brr d = 1 << 4; brr e = 32 >> 2; brr f = ~0;", .expect = &.{ .{ "a", "2" }, .{ "b", "7" }, .{ "c", "5" }, .{ "d", "16" }, .{ "e", "8" }, .{ "f", "-1" } } },
     .{ .src = "brr a = 1 < 2 and 2 >= 2; brr b = !(1 == 1) or false; brr c = 1 != 2 && 3 <= 2;", .expect = &.{ .{ "a", "true" }, .{ "b", "false" }, .{ "c", "false" } } },
     .{ .src = "brr a = 1; a += 4; a *= 3; a -= 1; a /= 2; a %= 4;", .expect = &.{.{ "a", "3" }} },
@@ -53,6 +58,9 @@ const test_cases = [_]TestCase{
     .{ .src = "brr s = 0; for (i in 0..10) { if (i == 3) { break; } s += i; }", .expect = &.{.{ "s", "3" }} },
     .{ .src = "brr s = 0; for (v in [1, 2, 3]) { s += v; }", .expect = &.{.{ "s", "6" }} },
     .{ .src = "brr n = 0; for (c in \"abc\") { n += 1; }", .expect = &.{.{ "n", "3" }} },
+    // Both range bounds must be integers (#110).
+    .{ .src = "for (i in 0..\"x\") { }", .err = error.InvalidTypeForRange, .code = "I003" },
+    .{ .src = "for (i in 1.5..3) { }", .err = error.InvalidTypeForRange, .code = "I003" },
     // `continue` skips only the current iteration and the program goes on after the loop (#135).
     .{ .src = "brr i = 0; brr s = 0; while (i < 5) { i += 1; if (i == 3) { continue; } s += i; } brr t = 1;", .expect = &.{ .{ "i", "5" }, .{ "s", "12" }, .{ "t", "1" } } },
     .{ .src = "brr s = 0; for (i in 0..5) { if (i == 1) { continue; } s += i; }", .expect = &.{.{ "s", "9" }} },
@@ -70,6 +78,13 @@ const test_cases = [_]TestCase{
     .{ .src = "brr a = [[1], [2, 3]]; a[0].push(4); a.push([5]); brr x = a[1][1];", .expect = &.{ .{ "a", "[[1,4],[2,3],[5]]" }, .{ "x", "3" } } },
     .{ .src = "brr a = [1]; brr x = a[-1];", .err = error.IndexOutOfBounds, .code = "I011" },
     .{ .src = "brr a = [1]; brr x = a[true];", .err = error.IndexNotAnInteger, .code = "I012" },
+    // Empty arrays print correctly (#107).
+    .{ .src = "brr a = []; brr b = [[], [1]];", .expect = &.{ .{ "a", "[]" }, .{ "b", "[[],[1]]" } } },
+    // Index equal to the length is out of bounds (#101).
+    .{ .src = "brr a = [1, 2, 3]; brr x = a[3];", .err = error.IndexOutOfBounds, .code = "I011" },
+    .{ .src = "brr a = [1, 2, 3]; a[3] = 4;", .err = error.IndexOutOfBounds, .code = "I011" },
+    .{ .src = "brr t = (1, 2); brr x = t.2;", .err = error.IndexOutOfBounds, .code = "I013" },
+    .{ .src = "brr a = [1, 2, 3]; brr x = a[2]; brr t = (1, 2); brr y = t.1;", .expect = &.{ .{ "x", "3" }, .{ "y", "2" } } },
 
     // Functions.
     .{ .src = "fn add(x, y) { return x + y; } brr r = add(2, 3);", .expect = &.{.{ "r", "5" }} },
