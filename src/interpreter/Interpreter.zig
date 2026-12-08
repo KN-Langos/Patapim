@@ -1244,7 +1244,7 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
         const start_value = try self.evalNode(tree, iterable.kind.binary_operator.left, env);
         const end_value = try self.evalNode(tree, iterable.kind.binary_operator.right, env);
 
-        if (start_value != .Integer and end_value != .Integer) {
+        if (start_value != .Integer or end_value != .Integer) {
             return self.reportError(
                 "I003",
                 "Range start and end values must be an integer, found: {s} and {s}",

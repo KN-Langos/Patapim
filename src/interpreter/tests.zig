@@ -58,6 +58,9 @@ const test_cases = [_]TestCase{
     .{ .src = "brr s = 0; for (i in 0..10) { if (i == 3) { break; } s += i; }", .expect = &.{.{ "s", "3" }} },
     .{ .src = "brr s = 0; for (v in [1, 2, 3]) { s += v; }", .expect = &.{.{ "s", "6" }} },
     .{ .src = "brr n = 0; for (c in \"abc\") { n += 1; }", .expect = &.{.{ "n", "3" }} },
+    // Both range bounds must be integers (#110).
+    .{ .src = "for (i in 0..\"x\") { }", .err = error.InvalidTypeForRange, .code = "I003" },
+    .{ .src = "for (i in 1.5..3) { }", .err = error.InvalidTypeForRange, .code = "I003" },
     // `continue` skips only the current iteration and the program goes on after the loop (#135).
     .{ .src = "brr i = 0; brr s = 0; while (i < 5) { i += 1; if (i == 3) { continue; } s += i; } brr t = 1;", .expect = &.{ .{ "i", "5" }, .{ "s", "12" }, .{ "t", "1" } } },
     .{ .src = "brr s = 0; for (i in 0..5) { if (i == 1) { continue; } s += i; }", .expect = &.{.{ "s", "9" }} },
