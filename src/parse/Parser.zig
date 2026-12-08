@@ -1126,6 +1126,9 @@ pub fn parseParenthesizedExpr(self: *Self) Self.Error!usize {
 
     _ = try self.expect(.RIGHT_PAREN);
 
+    // `(x) -> { ... }`: a closure with one parameter.
+    if (try self.parseMaybeClosure(&.{expr})) |closure| return closure;
+
     return self.tree.addNode(.{
         .span = self.peekSpan(),
         .kind = .{ .expression_group = .{
@@ -1165,8 +1168,20 @@ pub fn parseTuple(self: *Self, first_expression: usize) Self.Error!usize {
     } } });
 }
 
-pub fn parseMaybeClosure(self: *Self, parameters: []usize) !?usize {
+// `expressions` are what was parsed between the parentheses, before it was known to be a closure.
+// They must be plain names, and become `parameter` nodes like those of functions.
+pub fn parseMaybeClosure(self: *Self, expressions: []const usize) !?usize {
     if (try self.maybe(.ARROW) == null) return null; // This may not be a closure.
+
+    const parameters = try self.tree.allocator().alloc(usize, expressions.len);
+    for (expressions, parameters) |expression_id, *parameter| {
+        const expression = self.tree.getNodeUnsafe(expression_id);
+        if (expression.kind != .variable_ref) return self.report(.invalid_closure_parameter, expression.span, .{});
+        parameter.* = try self.tree.addNode(.{
+            .span = expression.span,
+            .kind = .{ .parameter = .{ .name = expression.kind.variable_ref } },
+        });
+    }
 
     const body = try self.parseCodeBlock();
 
@@ -1531,15 +1546,41 @@ test "Parse closure with parameters" {
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
 
-    const closure = try parser.parseExpression();
-    const closure_node = parser.tree.getNodeUnsafe(closure);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 27 },
-        .kind = .{ .closure = .{
-            .parameters = &.{ 1, 3 },
-            .body = 10,
-        } },
-    }, closure_node);
+    const closure_node = parser.tree.getNodeUnsafe(try parser.parseExpression());
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = 27 }, closure_node.span);
+    const closure = closure_node.kind.closure;
+    // Parameters are `parameter` nodes, like those of functions.
+    for (closure.parameters, [_][]const u8{ "a", "b" }) |param, name| {
+        const name_id = parser.tree.getNodeUnsafe(param).kind.parameter.name;
+        try std.testing.expectEqualStrings(name, parser.tree.getNodeUnsafe(name_id).kind.identifier);
+    }
+    try std.testing.expect(parser.tree.getNodeUnsafe(closure.body).kind == .code_block);
+}
+
+test "Parse closure with one parameter" {
+    const source = "(x) -> { return x; }";
+    var lexer: Lexer = .{ .source = source };
+    var parser = Self.init(std.testing.allocator, &lexer);
+    defer parser.deinit(true);
+
+    const closure = parser.tree.getNodeUnsafe(try parser.parseExpression()).kind.closure;
+    try std.testing.expectEqual(1, closure.parameters.len);
+
+    // Without `->`, `(x)` is still a parenthesized expression.
+    var group_lexer: Lexer = .{ .source = "(x)" };
+    var group_parser = Self.init(std.testing.allocator, &group_lexer);
+    defer group_parser.deinit(true);
+    try std.testing.expect(group_parser.tree.getNodeUnsafe(try group_parser.parseExpression()).kind == .expression_group);
+}
+
+test "Closure parameters must be names" {
+    inline for (.{ "(1) -> { }", "(a, b + 1) -> { }", "(a.b) -> { }" }) |source| {
+        var lexer: Lexer = .{ .source = source };
+        var parser = Self.init(std.testing.allocator, &lexer);
+        defer parser.deinit(true);
+        if (parser.parseExpression()) |_| return error.TestExpectedError else |_| {}
+        try std.testing.expectEqualStrings(diagnostics.code(diagnostics.Parser.invalid_closure_parameter), parser.diagnostic_log.getLast().code.?);
+    }
 }
 
 test "Parse anonymous struct literal expression" {

@@ -6,18 +6,26 @@ const ast = @import("../../parse/ast.zig");
 const Self = @import("../Interpreter.zig");
 const runtime = @import("../runtime.zig");
 
-// A function value for `function_def`, run in `env` when called. The caller keeps `env` alive.
-pub fn makeFunctionValue(self: *Self, tree: *const ast.Tree, function_def: ast.FunctionDef, env: *runtime.Environment) Self.Error!runtime.FunctionValue {
-    const param_names = try self.mem_alloc_arena.allocator().alloc([]const u8, function_def.parameters.len);
-    for (function_def.parameters, param_names) |param, *name| {
+// A function value with `parameters` (`parameter` nodes) and `body`, run in `env` when called.
+// The caller keeps `env` alive.
+pub fn makeFunctionValue(self: *Self, tree: *const ast.Tree, parameters: []const usize, body: usize, env: *runtime.Environment) Self.Error!runtime.FunctionValue {
+    const param_names = try self.mem_alloc_arena.allocator().alloc([]const u8, parameters.len);
+    for (parameters, param_names) |param, *name| {
         name.* = try self.getIdentifierName(tree, tree.getNodeUnsafe(param).kind.parameter.name);
     }
     return .{
         .parameters = param_names,
-        .body_id = function_def.body,
+        .body_id = body,
         .environment = env,
         .tree = self.tree,
     };
+}
+
+// Evaluates a closure, `(a, b) -> { ... }`, to a function that keeps using the scope it was created in.
+pub fn evalClosure(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const closure = node.kind.closure;
+    try self.markCaptured(env);
+    return .{ .Function = try makeFunctionValue(self, tree, closure.parameters, closure.body, env) };
 }
 
 // Evaluates a function definition and defines the function in `env`.
@@ -28,7 +36,7 @@ pub fn evalFunctionDefinition(self: *Self, tree: *const ast.Tree, node: ast.Node
 
     // The function keeps its defining scope alive.
     try self.markCaptured(env);
-    const function_value = try makeFunctionValue(self, tree, function_def, env);
+    const function_value = try makeFunctionValue(self, tree, function_def.parameters, function_def.body, env);
 
     // Define the function in the environment.
     try env.define(func_name, .{ .Function = function_value }, true);
