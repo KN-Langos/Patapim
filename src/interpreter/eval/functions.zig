@@ -110,8 +110,8 @@ pub fn evalFunctionCall(self: *Self, node: ast.Node, env: *runtime.Environment) 
         },
 
         .NativeFunction => |native_fn| {
-            // Prepare the arguments for the native function.
-            const args = try self.allocator.alloc(runtime.RuntimeValue, func_call.arguments.len);
+            // Native functions get their arguments as `NativeValue`s, converted here.
+            const args = try self.allocator.alloc(runtime.NativeValue, func_call.arguments.len);
             defer self.allocator.free(args);
 
             if (func_call.arguments.len != native_fn.parameters.len) {
@@ -119,8 +119,8 @@ pub fn evalFunctionCall(self: *Self, node: ast.Node, env: *runtime.Environment) 
             }
 
             for (func_call.arguments, 0..) |arg_id, i| {
-                args[i] = try self.evalNode(arg_id, env);
-                const runtime_type: ast.Type = switch (args[i]) {
+                const value = try self.evalNode(arg_id, env);
+                const runtime_type: ast.Type = switch (value) {
                     .Integer => .Int,
                     .Float => .Float,
                     .String => .String,
@@ -138,16 +138,46 @@ pub fn evalFunctionCall(self: *Self, node: ast.Node, env: *runtime.Environment) 
                 if (native_fn.parameters[i].type != .Unknown and native_fn.parameters[i].type != runtime_type) {
                     return self.report(.native_argument_type_mismatch, node.span, .{ i, @tagName(native_fn.parameters[i].type), @tagName(runtime_type) });
                 }
+                args[i] = toNative(value) orelse
+                    return self.report(.native_argument_unsupported, self.tree.getNodeUnsafe(arg_id).span, .{@tagName(value)});
             }
 
             // Call the native function.
-            native_fn.fn_ptr(args.ptr, args.len, &result);
+            var native_result = runtime.NativeValue.null;
+            native_fn.fn_ptr(args.ptr, args.len, &native_result);
+            result = try fromNative(self, native_result) orelse
+                return self.report(.native_invalid_result, node.span, .{ native_fn.name, @intFromEnum(native_result.tag) });
         },
 
         else => return self.report(.not_callable, node.span, .{}),
     }
 
     return result;
+}
+
+// A value as native functions receive it, or null if native functions can't receive its type.
+fn toNative(value: runtime.RuntimeValue) ?runtime.NativeValue {
+    return switch (value) {
+        .Null => .null,
+        .Integer => |i| .{ .tag = .integer, .payload = .{ .integer = i } },
+        .Float => |f| .{ .tag = .float, .payload = .{ .float = f } },
+        .Boolean => |b| .{ .tag = .boolean, .payload = .{ .boolean = b } },
+        .String => |s| .{ .tag = .string, .payload = .{ .string = .{ .ptr = s.ptr, .len = s.len } } },
+        else => null,
+    };
+}
+
+// A value returned by a native function, or null if its tag is unknown.
+// Strings are copied: the library keeps ownership of its memory.
+fn fromNative(self: *Self, value: runtime.NativeValue) Self.Error!?runtime.RuntimeValue {
+    return switch (value.tag) {
+        .null => .Null,
+        .integer => .{ .Integer = value.payload.integer },
+        .float => .{ .Float = value.payload.float },
+        .boolean => .{ .Boolean = value.payload.boolean },
+        .string => .{ .String = try self.mem_alloc_arena.allocator().dupe(u8, value.payload.string.ptr[0..value.payload.string.len]) },
+        _ => null,
+    };
 }
 
 // Evaluates a native function declaration.
@@ -166,7 +196,7 @@ pub fn evalNativeFunctionDeclaration(self: *Self, node: ast.Node, env: *runtime.
     const symbol_name_with_null = try std.mem.concat(self.allocator, u8, &[_][]const u8{ symbol_name, "\x00" });
     defer self.allocator.free(symbol_name_with_null);
 
-    const fn_ptr = library.lookup(*const fn ([*]const runtime.RuntimeValue, usize, *runtime.RuntimeValue) callconv(.C) void, symbol_name_with_null[0 .. symbol_name_with_null.len - 1 :0]) orelse return self.report(.native_function_load_failed, node.span, .{ symbol_name, parsed_abi.lib });
+    const fn_ptr = library.lookup(runtime.NativeFn, symbol_name_with_null[0 .. symbol_name_with_null.len - 1 :0]) orelse return self.report(.native_function_load_failed, node.span, .{ symbol_name, parsed_abi.lib });
 
     const params = try self.mem_alloc_arena.allocator().alloc(runtime.NativeFunctionValue.Arg, native_function_decl.parameters.len);
     for (native_function_decl.parameters, 0..) |param, i| {

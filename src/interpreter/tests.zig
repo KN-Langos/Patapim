@@ -541,3 +541,56 @@ test "Imports" {
     }
     try std.testing.expectEqual(0, failed);
 }
+
+const runtime = @import("runtime.zig");
+
+// Native functions for the test below, called through the `NativeValue` layout (#190).
+fn nativeAdd(args: [*]const runtime.NativeValue, args_len: usize, result: *runtime.NativeValue) callconv(.C) void {
+    if (args_len != 2 or args[0].tag != .integer or args[1].tag != .integer) return;
+    result.* = .{ .tag = .integer, .payload = .{ .integer = args[0].payload.integer + args[1].payload.integer } };
+}
+
+// Returns its argument unchanged.
+fn nativeEcho(args: [*]const runtime.NativeValue, args_len: usize, result: *runtime.NativeValue) callconv(.C) void {
+    if (args_len == 1) result.* = args[0];
+}
+
+fn nativeBadTag(args: [*]const runtime.NativeValue, args_len: usize, result: *runtime.NativeValue) callconv(.C) void {
+    _ = args;
+    _ = args_len;
+    result.* = .{ .tag = @enumFromInt(99), .payload = .{ .integer = 0 } };
+}
+
+fn runNative(src: []const u8, output: *std.ArrayList(u8)) !?[]const u8 {
+    const alloc = std.testing.allocator;
+    var lexer: Lexer = .{ .source = src };
+    var parser = Parser.init(alloc, &lexer);
+    defer parser.deinit(true);
+    const module = try parser.parseWholeSource();
+
+    var interpreter = try Interpreter.init(alloc, &parser.tree);
+    defer interpreter.deinit();
+    interpreter.output = output.writer().any();
+    const any: []const runtime.NativeFunctionValue.Arg = &.{};
+    const two: []const runtime.NativeFunctionValue.Arg = &.{ .{ .name = "a", .type = .Unknown }, .{ .name = "b", .type = .Unknown } };
+    const one: []const runtime.NativeFunctionValue.Arg = &.{.{ .name = "a", .type = .Unknown }};
+    try interpreter.global_env.define("add", .{ .NativeFunction = .{ .name = "add", .parameters = two, .fn_ptr = &nativeAdd } }, false);
+    try interpreter.global_env.define("echo", .{ .NativeFunction = .{ .name = "echo", .parameters = one, .fn_ptr = &nativeEcho } }, false);
+    try interpreter.global_env.define("bad", .{ .NativeFunction = .{ .name = "bad", .parameters = any, .fn_ptr = &nativeBadTag } }, false);
+
+    interpreter.interpret(module) catch return interpreter.diagnostic_log.getLast().code.?;
+    return null;
+}
+
+test "Native functions receive and return NativeValues" {
+    var output = std.ArrayList(u8).init(std.testing.allocator);
+    defer output.deinit();
+
+    try std.testing.expectEqual(null, try runNative("println(add(2, 40), add(\"a\", 1), echo(-7), echo(1.5), echo(true), echo(\"hi\"), echo(\"\"), echo(null));", &output));
+    try std.testing.expectEqualStrings("42 null -7 1.5 true hi  null\n", output.items);
+
+    // Values native code can't receive, and results with an unknown tag.
+    try std.testing.expectEqualStrings(diagnostics.code(diagnostics.Interpreter.native_argument_unsupported), (try runNative("echo([1]);", &output)).?);
+    try std.testing.expectEqualStrings(diagnostics.code(diagnostics.Interpreter.native_argument_unsupported), (try runNative("struct P { x, } echo(P { x: 1 });", &output)).?);
+    try std.testing.expectEqualStrings(diagnostics.code(diagnostics.Interpreter.native_invalid_result), (try runNative("bad();", &output)).?);
+}
