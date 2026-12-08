@@ -70,6 +70,11 @@ const test_cases = [_]TestCase{
     .{ .src = "brr a = [[1], [2, 3]]; a[0].push(4); a.push([5]); brr x = a[1][1];", .expect = &.{ .{ "a", "[[1,4],[2,3],[5]]" }, .{ "x", "3" } } },
     .{ .src = "brr a = [1]; brr x = a[-1];", .err = error.IndexOutOfBounds, .code = "I011" },
     .{ .src = "brr a = [1]; brr x = a[true];", .err = error.IndexNotAnInteger, .code = "I012" },
+    // Index equal to the length is out of bounds (#101).
+    .{ .src = "brr a = [1, 2, 3]; brr x = a[3];", .err = error.IndexOutOfBounds, .code = "I011" },
+    .{ .src = "brr a = [1, 2, 3]; a[3] = 4;", .err = error.IndexOutOfBounds, .code = "I011" },
+    .{ .src = "brr t = (1, 2); brr x = t.2;", .err = error.IndexOutOfBounds, .code = "I013" },
+    .{ .src = "brr a = [1, 2, 3]; brr x = a[2]; brr t = (1, 2); brr y = t.1;", .expect = &.{ .{ "x", "3" }, .{ "y", "2" } } },
 
     // Functions.
     .{ .src = "fn add(x, y) { return x + y; } brr r = add(2, 3);", .expect = &.{.{ "r", "5" }} },

@@ -241,7 +241,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
                     } };
                 }
             } else if (target == .Tuple and member.kind == .integer_literal) {
-                if (member.kind.integer_literal > target.Tuple.len) {
+                if (member.kind.integer_literal >= target.Tuple.len) {
                     return self.reportError(
                         "I013",
                         "Tuple index out of bounds: {d}.",
@@ -545,7 +545,7 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
                 );
             }
 
-            if (index.Integer < 0 or index.Integer > array.Array.items.len) {
+            if (index.Integer < 0 or index.Integer >= array.Array.items.len) {
                 return self.reportError(
                     "I011",
                     "Index out of bounds {d}.",
@@ -1479,7 +1479,7 @@ pub fn evalIndexedAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env
         );
     }
 
-    if (index.Integer < 0 or index.Integer > target.Array.items.len) {
+    if (index.Integer < 0 or index.Integer >= target.Array.items.len) {
         return self.reportError(
             "I011",
             "Index out of bounds {d}.",
