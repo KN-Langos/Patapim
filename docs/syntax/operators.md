@@ -14,7 +14,12 @@ Patapim provides a comprehensive set of operators for performing operations on v
 --  Decrement       (x-- → x - 1)
 ```
 
-**++/-- can only be postfix.**
+**++/-- can only be postfix.** `x++` works on variables, struct fields and array elements holding a number, and evaluates to the value **before** the change, as in C:
+
+```
+brr i = 5;
+brr old = i++;   // old is 5, i is 6
+```
 
 ### 2. Comparison Operators
 ```
@@ -32,7 +37,7 @@ Patapim provides a comprehensive set of operators for performing operations on v
 ```
 &&/and  Logical AND          (true && false → false)
 ||/or  Logical OR           (true || false → true)
-!   Logical NOT          (!true → false)
+!/not  Logical NOT          (!true → false)
 ```
 
 ### 4. Bitwise Operators

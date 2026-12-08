@@ -308,63 +308,66 @@ pub fn evalNode(self: *Self, node_id: usize, env: *runtime.Environment) Self.Err
 
 pub fn evalAssignment(self: *Self, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
     const assignment = node.kind.assignment;
-    const name_node = self.tree.getNode(assignment.target) orelse return self.report(.node_not_found, node.span, .{assignment.target});
-
     const value = try self.copyValue(try self.evalNode(assignment.value, env));
+    try self.assign(assignment.target, value, node.span, env);
+    return value;
+}
+
+// Stores `value` in the target `target_id`: a variable, struct field or array element.
+// Errors are reported at `span`.
+pub fn assign(self: *Self, target_id: usize, value: runtime.RuntimeValue, span: common.Span, env: *runtime.Environment) Self.Error!void {
+    const name_node = self.tree.getNode(target_id) orelse return self.report(.node_not_found, span, .{target_id});
 
     const name = switch (name_node.kind) {
-        .identifier => try self.getIdentifierName(assignment.target),
+        .identifier => try self.getIdentifierName(target_id),
         .variable_ref => try self.getIdentifierName(name_node.kind.variable_ref),
         .indexed_access => {
             const index = try evalNode(self, name_node.kind.indexed_access.index, env);
             const array = try evalNode(self, name_node.kind.indexed_access.target, env);
 
             if (array == .String) {
-                return self.report(.string_immutable, node.span, .{});
+                return self.report(.string_immutable, span, .{});
             }
             if (array != .Array) {
-                return self.report(.not_indexable, node.span, .{@tagName(array)});
+                return self.report(.not_indexable, span, .{@tagName(array)});
             }
             if (index != .Integer) {
-                return self.report(.index_not_integer, node.span, .{@tagName(index)});
+                return self.report(.index_not_integer, span, .{@tagName(index)});
             }
 
             if (index.Integer < 0 or index.Integer >= array.Array.items.len) {
-                return self.report(.index_out_of_bounds, node.span, .{index.Integer});
+                return self.report(.index_out_of_bounds, span, .{index.Integer});
             }
             const array_index: usize = @intCast(index.Integer);
 
             array.Array.items[array_index] = value;
             // break early to skip changes in environment
-            return value;
+            return;
         },
         .member_access => {
-            if (try self.rootBinding(assignment.target, env)) |root| {
+            if (try self.rootBinding(target_id, env)) |root| {
                 if (!root.binding.is_mutable) {
-                    return self.report(.assign_to_immutable, node.span, .{root.name});
+                    return self.report(.assign_to_immutable, span, .{root.name});
                 }
             }
             var target = try self.evalNode(name_node.kind.member_access.target, env);
 
-            const member = try self.getNode(name_node.kind.member_access.member, node.span);
+            const member = try self.getNode(name_node.kind.member_access.member, span);
             const member_name = if (member.kind == .identifier) member.kind.identifier else "member";
 
             if (target != .Struct) {
-                return self.report(.member_access_on_non_struct, node.span, .{ member_name, @tagName(target) });
+                return self.report(.member_access_on_non_struct, span, .{ member_name, @tagName(target) });
             }
             if (!target.Struct.fields.contains(member_name)) {
-                return self.report(.unknown_struct_field, node.span, .{ member_name, target.Struct.typeName() });
+                return self.report(.unknown_struct_field, span, .{ member_name, target.Struct.typeName() });
             }
             try target.Struct.fields.put(member_name, value);
-            return value;
+            return;
         },
         else => return self.report(.invalid_assignment_target, name_node.span, .{@tagName(name_node.kind)}),
     };
 
     try env.set(name, value);
-
-    // Return the assigned value.
-    return value;
 }
 
 // Structs are values: anything that stores a value (a variable, argument, field,

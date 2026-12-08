@@ -82,6 +82,7 @@ pub const KEYWORD_MAP: std.StaticStringMap(TokenType) = .initComptime(.{
     .{ "native", .KW_NATIVE },
     .{ "iserror", .KW_ISERROR },
     .{ "and", .LOGICAL_AND },
+    .{ "not", .BANG },
     .{ "or", .LOGICAL_OR },
     .{ "int", .KW_INT },
     .{ "float", .KW_FLOAT },

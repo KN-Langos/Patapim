@@ -160,6 +160,18 @@ pub fn evalUnaryExpr(self: *Self, node: ast.Node, env: *runtime.Environment) !ru
     const unary_expr = node.kind.unary_operator;
     const operand_value = try self.evalNode(unary_expr.operand, env);
 
+    // `x++` / `x--` store x + 1 / x - 1 in `x`, and evaluate to the value before the change.
+    if (unary_expr.operator == .INCREMENT or unary_expr.operator == .DECREMENT) {
+        const delta: i64 = if (unary_expr.operator == .INCREMENT) 1 else -1;
+        const new_value: runtime.RuntimeValue = switch (operand_value) {
+            .Integer => |i| .{ .Integer = i +% delta },
+            .Float => |f| .{ .Float = f + @as(f64, @floatFromInt(delta)) },
+            else => return self.report(.invalid_unary_operand, node.span, .{ unary_expr.operator.symbol(), @tagName(operand_value) }),
+        };
+        try self.assign(unary_expr.operand, new_value, node.span, env);
+        return operand_value;
+    }
+
     return applyUnaryOperator(self, node, operand_value) catch |err| switch (err) {
         error.InvalidTypeForBinaryOperation => self.report(.invalid_unary_operand, node.span, .{
             unary_expr.operator.symbol(),
@@ -185,8 +197,6 @@ fn applyUnaryOperator(self: *Self, node: ast.Node, operand_value: runtime.Runtim
             .Float => |f| .{ .Float = -f },
             else => return error.InvalidTypeForBinaryOperation,
         },
-        // INCREMENT: This is a placeholder for increment operator.
-        // DECREMENT: This is a placeholder for decrement operator.
         else => return self.report(.unsupported_unary_operator, node.span, .{@tagName(unary_expr.operator)}),
     };
 }

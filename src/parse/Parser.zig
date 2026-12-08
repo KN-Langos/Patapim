@@ -137,15 +137,19 @@ fn pushSpanOnNextToken(self: *Self) Self.Error!void {
 // This function assumes that stack is not empty.
 fn popSpan(self: *Self) common.Span {
     const span_start = self.span_stack.pop().?;
-    const span_end = self.last_token.?.span.end;
-    return .{ .start = span_start, .end = span_end };
+    return .{ .start = span_start, .end = self.spanEnd(span_start) };
+}
+
+// End of the current span: the end of the last consumed token.
+// Before any token is consumed (an empty or comment-only file), the span is empty.
+fn spanEnd(self: *const Self, span_start: usize) usize {
+    return if (self.last_token) |token| token.span.end else span_start;
 }
 
 // Get current span from the stack without popping it.
 fn peekSpan(self: *Self) common.Span {
     const span_start = self.span_stack.getLast();
-    const span_end = self.last_token.?.span.end;
-    return .{ .start = span_start, .end = span_end };
+    return .{ .start = span_start, .end = self.spanEnd(span_start) };
 }
 
 fn expectIdentifier(self: *Self) !usize {
@@ -917,12 +921,17 @@ pub fn parseAtom(self: *Self) !usize {
         }),
         .BANG, .BITWISE_NOT, .SUBTRACT => try self.parseUnaryOperator(token),
         .LEFT_PAREN => try self.parseParenthesizedExpr(),
-        .LEFT_SQUARE => try self.parseArrayLiteral(),
-        .HASH => {
-            try self.pushSpan();
-            defer _ = self.popSpan();
+        .LEFT_SQUARE, .HASH => {
+            const literal = if (token.type == .LEFT_SQUARE) try self.parseArrayLiteral() else literal: {
+                try self.pushSpan();
+                defer _ = self.popSpan();
+                break :literal try self.parseStructLiteralBody(null);
+            };
 
-            return try self.parseStructLiteralBody(null);
+            // Member access and indexing on a literal, e.g. `[1, 2].len` or `#{ a: 1 }.a`.
+            const next = try self.peek();
+            if (next.type == .DOT or next.type == .LEFT_SQUARE) return try self.parsePostfix(literal);
+            return literal;
         },
         .IDENTIFIER => {
             try self.pushSpan();
@@ -974,7 +983,8 @@ pub fn parseUnaryOperator(self: *Self, operator_token: Token) Self.Error!usize {
 }
 
 pub fn parsePostfix(self: *Self, operand: usize) Self.Error!usize {
-    try self.pushSpan();
+    // Postfix expressions start where their operand starts, e.g. at `[` for `[1, 2].len`.
+    try self.span_stack.append(self.tree.getNodeUnsafe(operand).span.start);
     defer _ = self.popSpan();
 
     var expr = operand;
@@ -2420,8 +2430,33 @@ test "Parse complex postfix expression" {
     }, ident_abc);
 }
 
+test "Parse empty and comment-only sources" {
+    for ([_][]const u8{ "", "\n\n", "// comment", "/* comment */" }) |source| {
+        var lexer: Lexer = .{ .source = source };
+        var parser = Self.init(std.testing.allocator, &lexer);
+        defer parser.deinit(true);
+
+        const root = try parser.parseWholeSource();
+        const body = parser.tree.getNodeUnsafe(parser.tree.getNodeUnsafe(root).kind.module.body);
+        try std.testing.expectEqual(0, body.kind.code_block.len);
+    }
+}
+
+test "Parse postfix expressions on literals" {
+    const source = "[1, 2].len";
+    var lexer: Lexer = .{ .source = source };
+    var parser = Self.init(std.testing.allocator, &lexer);
+    defer parser.deinit(true);
+
+    // The member access spans the whole expression, starting at `[`.
+    const node = parser.tree.getNodeUnsafe(try parser.parseExpression());
+    try std.testing.expect(node.kind == .member_access);
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = source.len }, node.span);
+}
+
 test "Parse array literal expression" {
-    const source = "[1, 2, ...a] [1, 2,]";
+    // Separated by `;`: without it, `[1, 2,]` would index the first array.
+    const source = "[1, 2, ...a]; [1, 2,]";
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
@@ -2440,12 +2475,13 @@ test "Parse array literal expression" {
         },
     }, expr_node);
 
+    _ = try parser.expect(.SEMICOLON);
     const expr_id_2 = try parser.parseExpression();
     const expr_node_2 = parser.tree.getNode(expr_id_2).?;
 
     // Check amount of elements (should be 2) and non-null spread.
     try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 13, .end = 20 },
+        .span = .{ .start = 14, .end = 21 },
         .kind = .{
             .array_literal = .{
                 .elements = &.{ 5, 6 },
