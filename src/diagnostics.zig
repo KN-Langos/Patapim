@@ -154,9 +154,16 @@ pub const Interpreter = enum(u16) {
     assign_to_immutable = 17,
     break_outside_loop = 18,
     invalid_for_iterable = 19,
-    native_argument_count_mismatch = 20,
+    argument_count_mismatch = 20,
     not_callable = 21,
     native_function_load_failed = 22,
+    invalid_binary_operands = 23,
+    invalid_unary_operand = 24,
+    division_by_zero = 25,
+    invalid_assignment_target = 26,
+    unknown_struct_type = 27,
+    not_indexable = 28,
+    member_access_on_non_struct = 29,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -180,9 +187,16 @@ pub const Interpreter = enum(u16) {
             .assign_to_immutable => .{ .message = "Cannot assign to immutable variable '{s}'.", .label = "Variable is immutable.", .err = error.CannotModifyImmutableVariable },
             .break_outside_loop => .{ .message = "'{s}' outside of a loop.", .label = "Not inside a loop.", .err = error.RuntimeError },
             .invalid_for_iterable => .{ .message = "For loop iterable must be an array or a string, found: {s}.", .label = "Invalid iterable type.", .err = error.RuntimeError },
-            .native_argument_count_mismatch => .{ .message = "Native function expects {d} arguments, but got {d}.", .label = "Argument count mismatch.", .err = error.RuntimeError },
+            .argument_count_mismatch => .{ .message = "Function expects {d} arguments, but got {d}.", .label = "Argument count mismatch.", .err = error.RuntimeError },
             .not_callable => .{ .message = "Called value is not a function.", .label = "This is not callable.", .err = error.RuntimeError },
             .native_function_load_failed => .{ .message = "Failed to load native function '{s}' from library '{s}'.", .label = "Failed to load native function.", .err = error.NativeFunctionLoadError },
+            .invalid_binary_operands => .{ .message = "Cannot apply '{s}' to {s} and {s}.", .label = "Invalid operand types.", .err = error.InvalidTypeForBinaryOperation },
+            .invalid_unary_operand => .{ .message = "Cannot apply '{s}' to {s}.", .label = "Invalid operand type.", .err = error.InvalidTypeForBinaryOperation },
+            .division_by_zero => .{ .message = "Division by zero.", .label = "Divisor is zero.", .err = error.DivisionByZero },
+            .invalid_assignment_target => .{ .message = "Cannot assign to {s}.", .label = "Not assignable.", .err = error.UnsupportedNodeType },
+            .unknown_struct_type => .{ .message = "Struct type '{s}' does not exist.", .label = "Unknown struct type.", .err = error.RuntimeError },
+            .not_indexable => .{ .message = "Cannot index a value of type {s}.", .label = "Not indexable.", .err = error.RuntimeError },
+            .member_access_on_non_struct => .{ .message = "Cannot access '{s}' on a value of type {s}.", .label = "Not a struct.", .err = error.RuntimeError },
         };
     }
 };

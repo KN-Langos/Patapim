@@ -304,6 +304,36 @@ pub const Operator = enum {
     RANGE, // '..' (used in for loops)
 
     UNKNOWN,
+
+    // How the operator is written in source code.
+    pub fn symbol(self: Operator) []const u8 {
+        return switch (self) {
+            .ADD => "+",
+            .SUBTRACT => "-",
+            .MULTIPLY => "*",
+            .DIVIDE => "/",
+            .MODULO => "%",
+            .EQ_EQ => "==",
+            .NOT_EQ => "!=",
+            .LESS_THAN => "<",
+            .LESS_EQUAL => "<=",
+            .GREATER_THAN => ">",
+            .GREATER_EQUAL => ">=",
+            .LOGICAL_AND => "&&",
+            .LOGICAL_OR => "||",
+            .BITSHIFT_LEFT => "<<",
+            .BITSHIFT_RIGHT => ">>",
+            .BITWISE_AND => "&",
+            .BITWISE_OR => "|",
+            .BITWISE_XOR => "^",
+            .NOT => "!",
+            .BITWISE_NOT => "~",
+            .INCREMENT => "++",
+            .DECREMENT => "--",
+            .RANGE => "..",
+            .UNKNOWN => "?",
+        };
+    }
 };
 
 pub const Type = enum {

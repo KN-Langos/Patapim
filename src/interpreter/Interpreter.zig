@@ -222,7 +222,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
                 const field = target.Struct.fields.get(member.kind.identifier);
                 if (field != null) return field.?;
 
-                const struct_type = env.getType(target.Struct.type_name.?);
+                const struct_type = if (target.Struct.type_name) |name| env.getType(name) else null;
 
                 if (struct_type != null) {
                     const method = struct_type.?.methods.get(member.kind.identifier);
@@ -237,11 +237,11 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
                     }
                 }
 
-                return self.report(.unknown_field_or_method, node.span, .{ member.kind.identifier, target.Struct.type_name.? });
+                return self.report(.unknown_field_or_method, node.span, .{ member.kind.identifier, target.Struct.type_name orelse "anonymous struct" });
             }
 
-            // temporary solution
-            return self.report(.unsupported_node, node.span, .{@tagName(node.kind)});
+            const member_name = if (member.kind == .identifier) member.kind.identifier else "member";
+            return self.report(.member_access_on_non_struct, node.span, .{ member_name, @tagName(target) });
         },
         .integer_literal => runtime.RuntimeValue{ .Integer = @intCast(node.kind.integer_literal) },
         .float_literal => runtime.RuntimeValue{ .Float = node.kind.float_literal },
@@ -342,19 +342,25 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         .inline_conditional => return try self.evalInlineConditional(tree, node, env),
         .struct_decl => return try self.evalStructDeclaration(tree, node, env),
         .struct_literal => |struct_literal| {
-            const type_name_node = tree.getNode(struct_literal.target.?).?;
-            const type_name = try self.getIdentifierName(tree, type_name_node.kind.variable_ref);
+            // `null` for an anonymous struct literal (`#{ ... }`), which accepts any fields.
+            var type_name: ?[]const u8 = null;
+            var struct_type: ?runtime.StructType = null;
+            if (struct_literal.target) |target| {
+                const type_name_node = try self.getNode(tree, target, node.span);
+                const name = try self.getIdentifierName(tree, type_name_node.kind.variable_ref);
+                struct_type = env.getType(name) orelse return self.report(.unknown_struct_type, type_name_node.span, .{name});
+                type_name = name;
+            }
 
             var fields = std.StringHashMap(runtime.RuntimeValue).init(self.mem_alloc_arena.allocator());
 
-            const struct_type = env.getType(type_name).?;
             for (struct_literal.fields) |field_id| {
-                const field_node = tree.getNode(field_id).?;
+                const field_node = try self.getNode(tree, field_id, node.span);
                 const field_name = try self.getIdentifierName(tree, field_node.kind.field_def.name);
 
-                if (!struct_type.hasField(field_name)) {
-                    return self.report(.unknown_struct_field, field_node.span, .{ field_name, type_name });
-                }
+                if (struct_type) |st| if (!st.hasField(field_name)) {
+                    return self.report(.unknown_struct_field, field_node.span, .{ field_name, type_name.? });
+                };
 
                 const field_value = try self.evalNode(tree, field_node.kind.field_def.value, env);
 
@@ -392,7 +398,9 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
             const index = try evalNode(self, tree, name_node.kind.indexed_access.index, env);
             const array = try evalNode(self, tree, name_node.kind.indexed_access.target, env);
 
-            //implement error handling
+            if (array != .Array) {
+                return self.report(.not_indexable, node.span, .{@tagName(array)});
+            }
             if (index != .Integer) {
                 return self.report(.index_not_integer, node.span, .{@tagName(index)});
             }
@@ -408,24 +416,29 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
         },
         .member_access => {
             var target = try self.evalNode(tree, name_node.kind.member_access.target, env);
-            const target_var = tree.getNode(name_node.kind.member_access.target).?.kind.variable_ref;
-            const target_name = try self.getIdentifierName(tree, target_var);
-
-            if (env.values.getPtr(target_name)) |binding| {
-                if (!binding.is_mutable) {
-                    return self.report(.assign_to_immutable, node.span, .{target_name});
+            const target_node = try self.getNode(tree, name_node.kind.member_access.target, node.span);
+            if (target_node.kind == .variable_ref) {
+                const target_name = try self.getIdentifierName(tree, target_node.kind.variable_ref);
+                if (env.values.getPtr(target_name)) |binding| {
+                    if (!binding.is_mutable) {
+                        return self.report(.assign_to_immutable, node.span, .{target_name});
+                    }
                 }
             }
 
             const member = try self.getNode(tree, name_node.kind.member_access.member, node.span);
+            const member_name = if (member.kind == .identifier) member.kind.identifier else "member";
 
-            if (!target.Struct.fields.contains(member.kind.identifier)) {
-                return self.report(.unknown_struct_field, node.span, .{ member.kind.identifier, target.Struct.type_name.? });
+            if (target != .Struct) {
+                return self.report(.member_access_on_non_struct, node.span, .{ member_name, @tagName(target) });
             }
-            try target.Struct.fields.put(member.kind.identifier, value);
+            if (!target.Struct.fields.contains(member_name)) {
+                return self.report(.unknown_struct_field, node.span, .{ member_name, target.Struct.type_name orelse "anonymous struct" });
+            }
+            try target.Struct.fields.put(member_name, value);
             return value;
         },
-        else => return error.UnsupportedNodeType,
+        else => return self.report(.invalid_assignment_target, name_node.span, .{@tagName(name_node.kind)}),
     };
 
     try env.set(name, value);
@@ -439,6 +452,20 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
     const left_value = try self.evalNode(tree, binary_expr.left, env);
     const right_value = try self.evalNode(tree, binary_expr.right, env);
 
+    // The operator code returns bare errors; turn them into diagnostics here, in one place.
+    return self.applyBinaryOperator(node, left_value, right_value) catch |err| switch (err) {
+        error.InvalidTypeForBinaryOperation => self.report(.invalid_binary_operands, node.span, .{
+            binary_expr.operator.symbol(),
+            @tagName(left_value),
+            @tagName(right_value),
+        }),
+        error.DivisionByZero => self.report(.division_by_zero, node.span, .{}),
+        else => err,
+    };
+}
+
+fn applyBinaryOperator(self: *Self, node: ast.Node, left_value: runtime.RuntimeValue, right_value: runtime.RuntimeValue) Self.Error!runtime.RuntimeValue {
+    const binary_expr = node.kind.binary_operator;
     return switch (binary_expr.operator) {
         .ADD => blk: {
             switch (left_value) {
@@ -719,6 +746,17 @@ pub fn evalUnaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *r
     const unary_expr = node.kind.unary_operator;
     const operand_value = try self.evalNode(tree, unary_expr.operand, env);
 
+    return self.applyUnaryOperator(node, operand_value) catch |err| switch (err) {
+        error.InvalidTypeForBinaryOperation => self.report(.invalid_unary_operand, node.span, .{
+            unary_expr.operator.symbol(),
+            @tagName(operand_value),
+        }),
+        else => err,
+    };
+}
+
+fn applyUnaryOperator(self: *Self, node: ast.Node, operand_value: runtime.RuntimeValue) Self.Error!runtime.RuntimeValue {
+    const unary_expr = node.kind.unary_operator;
     return switch (unary_expr.operator) {
         .NOT => blk: {
             const operand_bool = switch (operand_value) {
@@ -766,7 +804,11 @@ pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node,
     try self.markCaptured(struct_env);
 
     for (struct_decl.decls) |decl_id| {
-        const decl_node = ((tree.getNode(decl_id)).?).kind.function_def;
+        const decl = try self.getNode(tree, decl_id, node.span);
+        const decl_node = switch (decl.kind) {
+            .function_def => |function_def| function_def,
+            else => return self.report(.unsupported_node, decl.span, .{@tagName(decl.kind)}),
+        };
 
         const func_name = try self.getIdentifierName(tree, decl_node.name);
 
@@ -842,6 +884,10 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
 
     switch (func_value) {
         .Function => |fun| {
+            if (fun.parameters.len != func_call.arguments.len) {
+                return self.report(.argument_count_mismatch, node.span, .{ fun.parameters.len, func_call.arguments.len });
+            }
+
             const func_env = try self.newEnv(fun.environment);
             defer self.releaseEnv(func_env);
 
@@ -881,7 +927,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             defer self.allocator.free(args);
 
             if (func_call.arguments.len != native_fn.parameters.len) {
-                return self.report(.native_argument_count_mismatch, node.span, .{ native_fn.parameters.len, func_call.arguments.len });
+                return self.report(.argument_count_mismatch, node.span, .{ native_fn.parameters.len, func_call.arguments.len });
             }
 
             for (func_call.arguments, 0..) |arg_id, i| {
@@ -1095,6 +1141,9 @@ pub fn evalIndexedAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env
     const index = try evalNode(self, tree, index_access.index, env);
     const target = try evalNode(self, tree, index_access.target, env);
 
+    if (target != .Array) {
+        return self.report(.not_indexable, node.span, .{@tagName(target)});
+    }
     if (index != .Integer) {
         return self.report(.index_not_integer, node.span, .{@tagName(index)});
     }
