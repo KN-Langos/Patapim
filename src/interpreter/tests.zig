@@ -86,6 +86,21 @@ const test_cases = [_]TestCase{
     // Parameters shadow outer names; wrong argument counts are reported.
     .{ .src = "brr x = 1; brr f = (x) -> { return x; }; brr r = f(7);", .expect = &.{ .{ "r", "7" }, .{ "x", "1" } } },
     .{ .src = "brr f = (a) -> { return a; }; f(1, 2);", .diagnostic = .argument_count_mismatch },
+    // Empty and comment-only programs (#172).
+    .{ .src = "" },
+    .{ .src = "\n\n" },
+    .{ .src = "// only a comment" },
+    .{ .src = "/* block */" },
+    // `and`, `or`, `not` are the same as `&&`, `||`, `!` (#175).
+    .{ .src = "brr a = true and false; brr b = false or true; brr c = not true; brr d = not (1 > 2) and true;", .expect = &.{ .{ "a", "false" }, .{ "b", "true" }, .{ "c", "false" }, .{ "d", "true" } } },
+    // Member access and indexing on array and anonymous struct literals (#179).
+    .{ .src = "brr a = [1, 2, 3].len; brr b = [[1, 2]][0][1]; brr c = #{ x: 5 }.x; brr d = #{ f: (v) -> { return v * 2; } }.f(4);", .expect = &.{ .{ "a", "3" }, .{ "b", "2" }, .{ "c", "5" }, .{ "d", "8" } } },
+    // `x++` / `x--` change variables, fields and array elements, and evaluate to the old value (#174).
+    .{ .src = "brr i = 0; i++; i++; brr old = i--;", .expect = &.{ .{ "i", "1" }, .{ "old", "2" } } },
+    .{ .src = "struct P { x, } brr p = P { x: 1.5 }; p.x++; brr a = [1, 2]; a[1]--; brr x = p.x;", .expect = &.{ .{ "x", "2.5" }, .{ "a", "[1,1]" } } },
+    .{ .src = "brr n = 0; for (i in 0 .. 5) { n++; } brr m = 9223372036854775807; m++;", .expect = &.{ .{ "n", "5" }, .{ "m", "-9223372036854775808" } } },
+    .{ .src = "brr s = \"a\"; s++;", .diagnostic = .invalid_unary_operand },
+    .{ .src = "struct P { x, } const p = P { x: 1 }; p.x++;", .diagnostic = .assign_to_immutable },
     // switch: the first matching case runs, with no fallthrough; `else` if nothing matches.
     .{ .src = "brr r = 0; switch (2) { 1 => r = 10, 2, 3 => r = 20, 2 => r = 30, else => r = 40, }", .expect = &.{.{ "r", "20" }} },
     .{ .src = "brr r = 0; switch (9) { 1 => r = 10, else => { r = 40; } }", .expect = &.{.{ "r", "40" }} },
