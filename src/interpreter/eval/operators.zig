@@ -6,10 +6,10 @@ const ast = @import("../../parse/ast.zig");
 const Self = @import("../Interpreter.zig");
 const runtime = @import("../runtime.zig");
 
-pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
+pub fn evalBinaryExpr(self: *Self, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
     const binary_expr = node.kind.binary_operator;
-    const left_value = try self.evalNode(tree, binary_expr.left, env);
-    const right_value = try self.evalNode(tree, binary_expr.right, env);
+    const left_value = try self.evalNode(binary_expr.left, env);
+    const right_value = try self.evalNode(binary_expr.right, env);
 
     // The operator code returns bare errors; turn them into diagnostics here, in one place.
     return applyBinaryOperator(self, node, left_value, right_value) catch |err| switch (err) {
@@ -156,9 +156,9 @@ fn bitwiseOperand(value: runtime.RuntimeValue) Self.Error!i64 {
     };
 }
 
-pub fn evalUnaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
+pub fn evalUnaryExpr(self: *Self, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
     const unary_expr = node.kind.unary_operator;
-    const operand_value = try self.evalNode(tree, unary_expr.operand, env);
+    const operand_value = try self.evalNode(unary_expr.operand, env);
 
     return applyUnaryOperator(self, node, operand_value) catch |err| switch (err) {
         error.InvalidTypeForBinaryOperation => self.report(.invalid_unary_operand, node.span, .{

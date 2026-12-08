@@ -9,16 +9,16 @@ const intrinsics = @import("../intrinsics.zig");
 const runtime = @import("../runtime.zig");
 
 // Evaluates a struct declaration.
-pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+pub fn evalStructDeclaration(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const struct_decl = node.kind.struct_decl;
 
-    const struct_name = try self.getIdentifierName(tree, struct_decl.name);
+    const struct_name = try self.getIdentifierName(struct_decl.name);
 
     // Structure that stores fields names init
     const field_names = try self.mem_alloc_arena.allocator().alloc([]const u8, struct_decl.fields.len);
 
     for (struct_decl.fields, 0..) |field_id, i| {
-        const field_name = try self.getIdentifierName(tree, field_id);
+        const field_name = try self.getIdentifierName(field_id);
         field_names[i] = field_name;
     }
 
@@ -28,14 +28,14 @@ pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node,
     try self.markCaptured(struct_env);
 
     for (struct_decl.decls) |decl_id| {
-        const decl = try self.getNode(tree, decl_id, node.span);
+        const decl = try self.getNode(decl_id, node.span);
         const decl_node = switch (decl.kind) {
             .function_def => |function_def| function_def,
             else => return self.report(.unsupported_node, decl.span, .{@tagName(decl.kind)}),
         };
 
-        const func_name = try self.getIdentifierName(tree, decl_node.name);
-        try functions.put(func_name, try functions_eval.makeFunctionValue(self, tree, decl_node.parameters, decl_node.body, struct_env));
+        const func_name = try self.getIdentifierName(decl_node.name);
+        try functions.put(func_name, try functions_eval.makeFunctionValue(self, decl_node.parameters, decl_node.body, struct_env));
     }
 
     // Struct values point to their type, so it must not move.
@@ -53,13 +53,13 @@ pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node,
 }
 
 // Evaluates an enum declaration. The enum is defined as a constant, so `Color.RED` finds it.
-pub fn evalEnumDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+pub fn evalEnumDeclaration(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const enum_decl = node.kind.enum_decl;
     const alloc = self.mem_alloc_arena.allocator();
 
     const variants = try alloc.alloc([]const u8, enum_decl.variants.len);
     for (enum_decl.variants, 0..) |variant_id, i| {
-        variants[i] = try self.getIdentifierName(tree, variant_id);
+        variants[i] = try self.getIdentifierName(variant_id);
     }
 
     // Methods keep this environment (and the scope the enum is declared in) alive.
@@ -67,18 +67,18 @@ pub fn evalEnumDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node, e
     try self.markCaptured(enum_env);
     var methods = std.StringHashMap(runtime.FunctionValue).init(alloc);
     for (enum_decl.decls) |decl_id| {
-        const decl = try self.getNode(tree, decl_id, node.span);
+        const decl = try self.getNode(decl_id, node.span);
         const function_def = switch (decl.kind) {
             .function_def => |function_def| function_def,
             else => return self.report(.unsupported_node, decl.span, .{@tagName(decl.kind)}),
         };
 
-        try methods.put(try self.getIdentifierName(tree, function_def.name), try functions_eval.makeFunctionValue(self, tree, function_def.parameters, function_def.body, enum_env));
+        try methods.put(try self.getIdentifierName(function_def.name), try functions_eval.makeFunctionValue(self, function_def.parameters, function_def.body, enum_env));
     }
 
     const enum_type = try alloc.create(runtime.EnumType);
     enum_type.* = .{
-        .name = try self.getIdentifierName(tree, enum_decl.name),
+        .name = try self.getIdentifierName(enum_decl.name),
         .variants = variants,
         .methods = methods,
     };
@@ -88,21 +88,21 @@ pub fn evalEnumDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node, e
 }
 
 // Evaluates a struct literal, e.g. `P { x: 1 }` or `#{ x: 1 }`.
-pub fn evalStructLiteral(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+pub fn evalStructLiteral(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const struct_literal = node.kind.struct_literal;
     // `null` for an anonymous struct literal (`#{ ... }`), which accepts any fields.
     var struct_type: ?*const runtime.StructType = null;
     if (struct_literal.target) |target| {
-        const type_name_node = try self.getNode(tree, target, node.span);
+        const type_name_node = try self.getNode(target, node.span);
         struct_type = switch (type_name_node.kind) {
             .variable_ref => |variable_ref| found: {
-                const name = try self.getIdentifierName(tree, variable_ref);
+                const name = try self.getIdentifierName(variable_ref);
                 break :found env.getType(name) orelse return self.report(.unknown_struct_type, type_name_node.span, .{name});
             },
             // A struct from an imported file: `lib.P { ... }`.
             .member_access => |member_access| found: {
-                const module = try self.evalNode(tree, member_access.target, env);
-                const name = (try self.getNode(tree, member_access.member, node.span)).kind.identifier;
+                const module = try self.evalNode(member_access.target, env);
+                const name = (try self.getNode(member_access.member, node.span)).kind.identifier;
                 if (module != .Module or !module.Module.hasExport(name)) return self.report(.unknown_struct_type, type_name_node.span, .{name});
                 break :found module.Module.env.getType(name) orelse return self.report(.unknown_struct_type, type_name_node.span, .{name});
             },
@@ -114,14 +114,14 @@ pub fn evalStructLiteral(self: *Self, tree: *const ast.Tree, node: ast.Node, env
     fields.* = std.StringHashMap(runtime.RuntimeValue).init(self.mem_alloc_arena.allocator());
 
     for (struct_literal.fields) |field_id| {
-        const field_node = try self.getNode(tree, field_id, node.span);
-        const field_name = try self.getIdentifierName(tree, field_node.kind.field_def.name);
+        const field_node = try self.getNode(field_id, node.span);
+        const field_name = try self.getIdentifierName(field_node.kind.field_def.name);
 
         if (struct_type) |st| if (!st.hasField(field_name)) {
             return self.report(.unknown_struct_field, field_node.span, .{ field_name, st.name });
         };
 
-        const field_value = try self.copyValue(try self.evalNode(tree, field_node.kind.field_def.value, env));
+        const field_value = try self.copyValue(try self.evalNode(field_node.kind.field_def.value, env));
 
         // Add the field to the struct value.
         try fields.put(field_name, field_value);
@@ -138,11 +138,11 @@ pub fn evalStructLiteral(self: *Self, tree: *const ast.Tree, node: ast.Node, env
 }
 
 // Evaluates `target.member`: array members, tuple elements, struct fields and methods.
-pub fn evalMemberAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+pub fn evalMemberAccess(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const member_access = node.kind.member_access;
-    const member = try self.getNode(tree, member_access.member, node.span);
+    const member = try self.getNode(member_access.member, node.span);
 
-    const target = try self.evalNode(tree, member_access.target, env);
+    const target = try self.evalNode(member_access.target, env);
     if (target == .Array or target == .String) {
         const name = member.kind.identifier;
         if (std.mem.eql(u8, name, "len")) {
@@ -171,7 +171,7 @@ pub fn evalMemberAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
                 // Bind the method to this struct. It may change it unless it is reached from a `const`.
                 var bound = method;
                 bound.this = .{ .@"struct" = target.Struct };
-                if (try self.rootBinding(tree, member_access.target, env)) |root| bound.this_mutable = root.binding.is_mutable;
+                if (try self.rootBinding(member_access.target, env)) |root| bound.this_mutable = root.binding.is_mutable;
                 return .{ .Function = bound };
             }
         }

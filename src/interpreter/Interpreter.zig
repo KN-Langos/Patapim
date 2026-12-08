@@ -192,24 +192,24 @@ pub fn report(self: *Self, comptime diagnostic: diagnostics.Interpreter, span: c
 // It evaluates the nodes in the tree and executes the corresponding actions.
 // The global environment is used to store variable bindings and their values.
 pub fn interpret(self: *Self, root_id: usize) !void {
-    _ = self.evalNode(self.tree, root_id, &self.global_env) catch |err| switch (err) {
+    _ = self.evalNode(root_id, &self.global_env) catch |err| switch (err) {
         error.Return => {}, // Top-level `return` ends the program.
         else => return err,
     };
 }
 
-// Evaluates a node in the AST tree.
+// Evaluates a node in the AST self.tree.
 // It dispatches the evaluation to the appropriate handler based on the node type.
 // The node can be a module, code block, expression, or variable declaration.
-pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
-    const node = try self.getNode(tree, node_id, common.Span{ .start = node_id, .end = node_id + 1 });
+pub fn evalNode(self: *Self, node_id: usize, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const node = try self.getNode(node_id, common.Span{ .start = node_id, .end = node_id + 1 });
 
     return switch (node.kind) {
         .module => |module| {
             // A file's top-level statements run directly in `env`, its top-level scope.
-            const body = try self.getNode(tree, module.body, node.span);
+            const body = try self.getNode(module.body, node.span);
             for (body.kind.code_block) |stmt_id| {
-                _ = try self.evalNode(tree, stmt_id, env);
+                _ = try self.evalNode(stmt_id, env);
             }
             return .Null;
         },
@@ -219,13 +219,13 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
             defer self.releaseEnv(block_env);
 
             for (code_block) |stmt_id| {
-                _ = try self.evalNode(tree, stmt_id, block_env);
+                _ = try self.evalNode(stmt_id, block_env);
             }
             return .Null;
         },
-        .array_literal => evalArrayLiteral(self, tree, node, env),
-        .indexed_access => evalIndexedAccess(self, tree, node, env),
-        .member_access => self.evalMemberAccess(tree, node, env),
+        .array_literal => evalArrayLiteral(self, node, env),
+        .indexed_access => evalIndexedAccess(self, node, env),
+        .member_access => self.evalMemberAccess(node, env),
         .integer_literal => runtime.RuntimeValue{ .Integer = @intCast(node.kind.integer_literal) },
         .float_literal => runtime.RuntimeValue{ .Float = node.kind.float_literal },
         .boolean_literal => runtime.RuntimeValue{ .Boolean = node.kind.boolean_literal },
@@ -235,52 +235,52 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
             const value = lookup(env, identifier) orelse return self.report(.identifier_not_found, node.span, .{identifier});
             return value;
         },
-        .assignment => try self.evalAssignment(tree, node, env),
-        .binary_operator => try self.evalBinaryExpr(tree, node, env),
-        .unary_operator => try self.evalUnaryExpr(tree, node, env),
+        .assignment => try self.evalAssignment(node, env),
+        .binary_operator => try self.evalBinaryExpr(node, env),
+        .unary_operator => try self.evalUnaryExpr(node, env),
         .expression_group => |group| {
             // Evaluate the expression inside the group.
-            return try self.evalNode(tree, group.expression, env);
+            return try self.evalNode(group.expression, env);
         },
         .expr_stmt => |expr_stmt| {
             // Evaluate the expression statement.
-            return try self.evalNode(tree, expr_stmt, env);
+            return try self.evalNode(expr_stmt, env);
         },
         .variable_ref => |variable_ref| {
-            const name = try self.getIdentifierName(tree, variable_ref);
+            const name = try self.getIdentifierName(variable_ref);
 
             // Evaluate the variable reference.
             const value = lookup(env, name) orelse return self.report(.identifier_not_found, node.span, .{name});
             return value;
         },
-        .tuple => self.evalTuple(tree, node, env),
+        .tuple => self.evalTuple(node, env),
         .variable => |variable| {
             // Evaluate the variable declaration.
-            const value = try self.copyValue(try self.evalNode(tree, variable.expression, env));
+            const value = try self.copyValue(try self.evalNode(variable.expression, env));
 
-            const name = try self.getIdentifierName(tree, variable.name);
+            const name = try self.getIdentifierName(variable.name);
 
             try env.define(name, value, true);
             return value;
         },
         .constant => |constant| {
             // Evaluate the constant declaration.
-            const value = try self.copyValue(try self.evalNode(tree, constant.expression, env));
+            const value = try self.copyValue(try self.evalNode(constant.expression, env));
 
-            const name = try self.getIdentifierName(tree, constant.name);
+            const name = try self.getIdentifierName(constant.name);
 
             try env.define(name, value, false);
             return value;
         },
-        .function_def => self.evalFunctionDefinition(tree, node, env),
-        .native_function_decl => self.evalNativeFunctionDeclaration(tree, node, env),
-        .function_call => return try self.evalFunctionCall(tree, node, env),
-        .conditional => return try self.evalConditional(tree, node, env),
-        .switch_statement => return try self.evalSwitch(tree, node, env),
-        .closure => return try self.evalClosure(tree, node, env),
-        .loop => return try self.evalLoop(tree, node, env),
-        .while_loop => return try self.evalWhile(tree, node, env),
-        .for_loop => return try self.evalForLoop(tree, node, env),
+        .function_def => self.evalFunctionDefinition(node, env),
+        .native_function_decl => self.evalNativeFunctionDeclaration(node, env),
+        .function_call => return try self.evalFunctionCall(node, env),
+        .conditional => return try self.evalConditional(node, env),
+        .switch_statement => return try self.evalSwitch(node, env),
+        .closure => return try self.evalClosure(node, env),
+        .loop => return try self.evalLoop(node, env),
+        .while_loop => return try self.evalWhile(node, env),
+        .for_loop => return try self.evalForLoop(node, env),
         .break_stmt, .continue_stmt => {
             const keyword = if (node.kind == .break_stmt) "break" else "continue";
             if (self.loop_depth == 0) return self.report(.break_outside_loop, node.span, .{keyword});
@@ -288,16 +288,16 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         },
         .return_stmt => |returnStmt| {
             self.return_value = if (returnStmt.value) |value_id|
-                try self.evalNode(tree, value_id, env)
+                try self.evalNode(value_id, env)
             else
                 .Null;
             return error.Return;
         },
-        .inline_conditional => return try self.evalInlineConditional(tree, node, env),
-        .struct_decl => return try self.evalStructDeclaration(tree, node, env),
-        .enum_decl => self.evalEnumDeclaration(tree, node, env),
-        .struct_literal => self.evalStructLiteral(tree, node, env),
-        .import => self.evalImport(tree, node_id, node, env),
+        .inline_conditional => return try self.evalInlineConditional(node, env),
+        .struct_decl => return try self.evalStructDeclaration(node, env),
+        .enum_decl => self.evalEnumDeclaration(node, env),
+        .struct_literal => self.evalStructLiteral(node, env),
+        .import => self.evalImport(node_id, node, env),
         else => {
             LOG.warn("Unsupported node type: {s}", .{@tagName(node.kind)});
 
@@ -306,18 +306,18 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
     };
 }
 
-pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
+pub fn evalAssignment(self: *Self, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
     const assignment = node.kind.assignment;
-    const name_node = tree.getNode(assignment.target) orelse return self.report(.node_not_found, node.span, .{assignment.target});
+    const name_node = self.tree.getNode(assignment.target) orelse return self.report(.node_not_found, node.span, .{assignment.target});
 
-    const value = try self.copyValue(try self.evalNode(tree, assignment.value, env));
+    const value = try self.copyValue(try self.evalNode(assignment.value, env));
 
     const name = switch (name_node.kind) {
-        .identifier => try self.getIdentifierName(tree, assignment.target),
-        .variable_ref => try self.getIdentifierName(tree, name_node.kind.variable_ref),
+        .identifier => try self.getIdentifierName(assignment.target),
+        .variable_ref => try self.getIdentifierName(name_node.kind.variable_ref),
         .indexed_access => {
-            const index = try evalNode(self, tree, name_node.kind.indexed_access.index, env);
-            const array = try evalNode(self, tree, name_node.kind.indexed_access.target, env);
+            const index = try evalNode(self, name_node.kind.indexed_access.index, env);
+            const array = try evalNode(self, name_node.kind.indexed_access.target, env);
 
             if (array == .String) {
                 return self.report(.string_immutable, node.span, .{});
@@ -339,14 +339,14 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
             return value;
         },
         .member_access => {
-            if (try self.rootBinding(tree, assignment.target, env)) |root| {
+            if (try self.rootBinding(assignment.target, env)) |root| {
                 if (!root.binding.is_mutable) {
                     return self.report(.assign_to_immutable, node.span, .{root.name});
                 }
             }
-            var target = try self.evalNode(tree, name_node.kind.member_access.target, env);
+            var target = try self.evalNode(name_node.kind.member_access.target, env);
 
-            const member = try self.getNode(tree, name_node.kind.member_access.member, node.span);
+            const member = try self.getNode(name_node.kind.member_access.member, node.span);
             const member_name = if (member.kind == .identifier) member.kind.identifier else "member";
 
             if (target != .Struct) {
@@ -384,20 +384,20 @@ pub fn copyValue(self: *Self, value: runtime.RuntimeValue) Self.Error!runtime.Ru
 // The variable a struct field path starts from, e.g. `p` for `p.a.b`.
 // `null` if the path starts from something else, like an array element or a call:
 // arrays are references, so their elements are always mutable.
-pub fn rootBinding(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtime.Environment) Self.Error!?struct { name: []const u8, binding: *runtime.VariableBinding } {
-    var node = try self.getNode(tree, node_id, .{ .start = node_id, .end = node_id + 1 });
-    while (node.kind == .member_access) node = try self.getNode(tree, node.kind.member_access.target, node.span);
+pub fn rootBinding(self: *Self, node_id: usize, env: *runtime.Environment) Self.Error!?struct { name: []const u8, binding: *runtime.VariableBinding } {
+    var node = try self.getNode(node_id, .{ .start = node_id, .end = node_id + 1 });
+    while (node.kind == .member_access) node = try self.getNode(node.kind.member_access.target, node.span);
     if (node.kind != .variable_ref) return null;
 
-    const name = try self.getIdentifierName(tree, node.kind.variable_ref);
+    const name = try self.getIdentifierName(node.kind.variable_ref);
     const binding = env.getBinding(name) orelse return null;
     return .{ .name = name, .binding = binding };
 }
 
 // Gets the identifier name from the AST tree for a given node ID.
 // This function retrieves the identifier node and checks if it is of the correct type.
-pub fn getIdentifierName(self: *Self, tree: *const ast.Tree, node_id: usize) Self.Error![]const u8 {
-    const identifier_node = tree.getNode(node_id) orelse return self.report(.identifier_node_not_found, common.Span{ .start = node_id, .end = node_id + 1 }, .{node_id});
+pub fn getIdentifierName(self: *Self, node_id: usize) Self.Error![]const u8 {
+    const identifier_node = self.tree.getNode(node_id) orelse return self.report(.identifier_node_not_found, common.Span{ .start = node_id, .end = node_id + 1 }, .{node_id});
 
     const identifier = switch (identifier_node.kind) {
         .identifier => identifier_node.kind.identifier,
@@ -407,8 +407,8 @@ pub fn getIdentifierName(self: *Self, tree: *const ast.Tree, node_id: usize) Sel
     return identifier;
 }
 
-pub fn getNode(self: *Self, tree: *const ast.Tree, node_id: usize, span: common.Span) Self.Error!ast.Node {
-    const node_value = tree.getNode(node_id) orelse return self.report(.node_not_found, span, .{node_id});
+pub fn getNode(self: *Self, node_id: usize, span: common.Span) Self.Error!ast.Node {
+    const node_value = self.tree.getNode(node_id) orelse return self.report(.node_not_found, span, .{node_id});
 
     return node_value;
 }
