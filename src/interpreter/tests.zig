@@ -141,6 +141,28 @@ const test_cases = [_]TestCase{
     .{ .src = "struct P { x, y, fn sum() { return this.x + this.y; } } brr p = P { x: 1, y: 2 }; p.x = 10; brr a = p.x; brr s = p.sum();", .expect = &.{ .{ "a", "10" }, .{ "s", "12" } } },
     .{ .src = "struct P { x, } brr p = P { x: 1 }; brr a = p.nope;", .diagnostic = .unknown_field_or_method },
     .{ .src = "struct P { x, } brr p = P { y: 1 };", .diagnostic = .unknown_struct_field },
+    // Structs are values: storing one copies it (#119).
+    .{ .src = "struct P { x, } brr p = P { x: 1 }; brr q = p; q.x = 2; brr a = p.x; brr b = q.x;", .expect = &.{ .{ "a", "1" }, .{ "b", "2" } } },
+    .{ .src = "struct P { x, } fn set(s) { s.x = 5; return s.x; } brr p = P { x: 1 }; brr r = set(p); brr a = p.x;", .expect = &.{ .{ "r", "5" }, .{ "a", "1" } } },
+    .{ .src = "struct P { x, } brr p = P { x: 1 }; brr arr = [p]; arr.push(p); p.x = 2; brr a = arr[0].x; brr b = arr[1].x;", .expect = &.{ .{ "a", "1" }, .{ "b", "1" } } },
+    .{ .src = "struct P { x, } brr arr = [P { x: 1 }]; for (s in arr) { s.x = 9; } arr[0].x = 5; brr a = arr[0].x;", .expect = &.{.{ "a", "5" }} },
+    .{ .src = "struct I { v, } struct O { i, } brr i = I { v: 1 }; brr o = O { i: i }; i.v = 2; brr c = o; c.i.v = 3; o.i.v = 4; brr a = o.i.v; brr b = c.i.v;", .expect = &.{ .{ "a", "4" }, .{ "b", "3" } } },
+    // Arrays stay references, also inside structs (#119).
+    .{ .src = "struct P { x, } brr a = [1]; brr b = a; b.push(2); brr p = P { x: a }; brr q = p; q.x.push(3); brr n = a.len;", .expect = &.{.{ "n", "3" }} },
+    // Methods change the struct they're called on.
+    .{ .src = "struct C { n, fn inc() { this.n += 1; } fn inc2() { this.inc(); this.inc(); } } brr c = C { n: 0 }; c.inc(); c.inc2(); brr a = c.n;", .expect = &.{.{ "a", "3" }} },
+    // `const` structs can't be changed, also from inner scopes and through methods (#108).
+    .{ .src = "struct P { x, } const p = P { x: 1 }; if (true) { p.x = 5; }", .diagnostic = .assign_to_immutable },
+    .{ .src = "struct I { v, } struct O { i, } const o = O { i: I { v: 1 } }; o.i.v = 2;", .diagnostic = .assign_to_immutable },
+    .{ .src = "struct C { n, fn inc() { this.n += 1; } } const c = C { n: 0 }; c.inc();", .diagnostic = .assign_to_immutable },
+    .{ .src = "struct C { n, fn get() { return this.n; } } const c = C { n: 4 }; brr a = c.get();", .expect = &.{.{ "a", "4" }} },
+    // Methods work outside the scope where the struct is declared, and use their own struct's methods (#138).
+    .{ .src = "fn mk() { struct P { x, fn get() { return this.x; } } return P { x: 7 }; } brr p = mk(); brr r = p.get();", .expect = &.{.{ "r", "7" }} },
+    .{ .src = "fn mk() { struct P { x, fn get() { return 1; } } return P { x: 0 }; } struct P { x, fn get() { return 2; } } brr p = mk(); brr r = p.get();", .expect = &.{.{ "r", "1" }} },
+    // Member access in call arguments doesn't change the receiver (#100).
+    .{ .src = "struct P { x, fn get(n) { return this.x; } } brr a = P { x: 1 }; brr b = P { x: 2 }; brr r = a.get(b.x);", .expect = &.{.{ "r", "1" }} },
+    .{ .src = "brr a = []; brr b = [5]; a.push(b[0]); brr n = a.len; brr m = b.len;", .expect = &.{ .{ "n", "1" }, .{ "m", "1" } } },
+
     // Unknown struct types report a diagnostic (#113).
     .{ .src = "brr a = Nope { x: 1 };", .diagnostic = .unknown_struct_type },
     // Anonymous struct literals accept any fields (#113).

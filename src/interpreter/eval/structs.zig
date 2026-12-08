@@ -52,15 +52,16 @@ pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node,
         try functions.put(func_name, function_value);
     }
 
-    // Create a new struct value.
-    const struct_value = runtime.StructType{
+    // Struct values point to their type, so it must not move.
+    const struct_type = try self.mem_alloc_arena.allocator().create(runtime.StructType);
+    struct_type.* = .{
         .name = struct_name,
         .fields = field_names,
         .methods = functions,
         .environment = struct_env,
     };
 
-    try env.declareType(struct_name, struct_value);
+    try env.declareType(struct_name, struct_type);
 
     return runtime.RuntimeValue.Void;
 }
@@ -69,26 +70,25 @@ pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node,
 pub fn evalStructLiteral(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const struct_literal = node.kind.struct_literal;
     // `null` for an anonymous struct literal (`#{ ... }`), which accepts any fields.
-    var type_name: ?[]const u8 = null;
-    var struct_type: ?runtime.StructType = null;
+    var struct_type: ?*const runtime.StructType = null;
     if (struct_literal.target) |target| {
         const type_name_node = try self.getNode(tree, target, node.span);
         const name = try self.getIdentifierName(tree, type_name_node.kind.variable_ref);
         struct_type = env.getType(name) orelse return self.report(.unknown_struct_type, type_name_node.span, .{name});
-        type_name = name;
     }
 
-    var fields = std.StringHashMap(runtime.RuntimeValue).init(self.mem_alloc_arena.allocator());
+    const fields = try self.mem_alloc_arena.allocator().create(std.StringHashMap(runtime.RuntimeValue));
+    fields.* = std.StringHashMap(runtime.RuntimeValue).init(self.mem_alloc_arena.allocator());
 
     for (struct_literal.fields) |field_id| {
         const field_node = try self.getNode(tree, field_id, node.span);
         const field_name = try self.getIdentifierName(tree, field_node.kind.field_def.name);
 
         if (struct_type) |st| if (!st.hasField(field_name)) {
-            return self.report(.unknown_struct_field, field_node.span, .{ field_name, type_name.? });
+            return self.report(.unknown_struct_field, field_node.span, .{ field_name, st.name });
         };
 
-        const field_value = try self.evalNode(tree, field_node.kind.field_def.value, env);
+        const field_value = try self.copyValue(try self.evalNode(tree, field_node.kind.field_def.value, env));
 
         // Add the field to the struct value.
         try fields.put(field_name, field_value);
@@ -96,7 +96,7 @@ pub fn evalStructLiteral(self: *Self, tree: *const ast.Tree, node: ast.Node, env
 
     const struct_value = runtime.RuntimeValue{
         .Struct = runtime.StructValue{
-            .type_name = type_name,
+            .type = struct_type,
             .fields = fields,
         },
     };
@@ -110,7 +110,6 @@ pub fn evalMemberAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
     const member = try self.getNode(tree, member_access.member, node.span);
 
     const target = try self.evalNode(tree, member_access.target, env);
-    env.this_context = target;
     if (target == .Array) {
         if (std.mem.eql(u8, member.kind.identifier, "len")) {
             return runtime.RuntimeValue{ .Integer = @intCast(target.Array.items.len) };
@@ -118,6 +117,7 @@ pub fn evalMemberAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
         if (std.mem.eql(u8, member.kind.identifier, "push")) {
             return runtime.RuntimeValue{ .IntrinsicFunction = .{
                 .ptr = intrinsics.arrayPush,
+                .this = target.Array,
             } };
         }
     } else if (target == .Tuple and member.kind == .integer_literal) {
@@ -130,22 +130,17 @@ pub fn evalMemberAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
         const field = target.Struct.fields.get(member.kind.identifier);
         if (field != null) return field.?;
 
-        const struct_type = if (target.Struct.type_name) |name| env.getType(name) else null;
-
-        if (struct_type != null) {
-            const method = struct_type.?.methods.get(member.kind.identifier);
-            if (method != null) {
-                return runtime.RuntimeValue{
-                    .Function = runtime.FunctionValue{
-                        .parameters = method.?.parameters,
-                        .body_id = method.?.body_id,
-                        .environment = method.?.environment,
-                    },
-                };
+        if (target.Struct.type) |struct_type| {
+            if (struct_type.methods.get(member.kind.identifier)) |method| {
+                // Bind the method to this struct. It may change it unless it is reached from a `const`.
+                var bound = method;
+                bound.this = target.Struct;
+                if (try self.rootBinding(tree, member_access.target, env)) |root| bound.this_mutable = root.binding.is_mutable;
+                return .{ .Function = bound };
             }
         }
 
-        return self.report(.unknown_field_or_method, node.span, .{ member.kind.identifier, target.Struct.type_name orelse "anonymous struct" });
+        return self.report(.unknown_field_or_method, node.span, .{ member.kind.identifier, target.Struct.typeName() });
     }
 
     const member_name = if (member.kind == .identifier) member.kind.identifier else "member";

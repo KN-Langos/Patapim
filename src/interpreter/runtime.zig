@@ -75,7 +75,7 @@ pub const RuntimeValue = union(enum) {
                 var string = std.ArrayList(u8).init(allocator);
                 defer string.deinit();
 
-                try string.writer().print("{s} {{", .{struct_value.type_name orelse "anonymous"});
+                try string.writer().print("{s} {{", .{if (struct_value.type) |t| t.name else "anonymous"});
 
                 var keys = struct_value.fields.keyIterator();
                 var values = struct_value.fields.valueIterator();
@@ -110,6 +110,10 @@ pub const FunctionValue = struct {
     parameters: [][]const u8, // The parameters of the function.
     body_id: usize, // The function body node.
     environment: *Environment, // The environment in which the function was defined.
+    // For a method looked up on a struct (`p.get`): the struct it is called on.
+    this: ?StructValue = null,
+    // Whether the method may change `this`. False when the struct is reached from a `const`.
+    this_mutable: bool = true,
 };
 
 pub const NativeFunctionValue = struct {
@@ -125,11 +129,19 @@ pub const NativeFunctionValue = struct {
 
 pub const IntrinsicFunctionValue = struct {
     ptr: *const fn (?RuntimeValue, []const RuntimeValue, *Interpreter) Interpreter.Error!RuntimeValue,
+    // For a method looked up on an array (`a.push`): the array it is called on.
+    this: ?*std.ArrayList(RuntimeValue) = null,
 };
 
+// Structs are values: copying the `StructValue` shares `fields`, so the interpreter
+// copies structs with `Interpreter.copyValue` wherever it stores them.
 pub const StructValue = struct {
-    type_name: ?[]const u8, // The name of the structure type.
-    fields: std.StringHashMap(RuntimeValue), // The fields of the structure, mapped by field names.
+    type: ?*const StructType, // `null` for an anonymous struct literal (`#{ ... }`).
+    fields: *std.StringHashMap(RuntimeValue), // The fields of the structure, mapped by field names.
+
+    pub fn typeName(self: StructValue) []const u8 {
+        return if (self.type) |t| t.name else "anonymous struct";
+    }
 };
 
 // VariableBinding represents a binding of a variable to a runtime value.
@@ -171,12 +183,11 @@ pub const StructType = struct {
 pub const Environment = struct {
     parent: ?*Environment,
     values: std.StringHashMap(VariableBinding),
-    types: std.StringHashMap(StructType), // This is used to store struct types.
+    types: std.StringHashMap(*const StructType), // This is used to store struct types.
     is_top_level: bool = false, // Indicates if this is the top-level environment.
     // Set when a function or struct type keeps a pointer to this environment.
     // Captured environments are owned by the interpreter and freed only at its end.
     captured: bool = false,
-    this_context: ?RuntimeValue = null,
 
     // Initializes a new environment with an optional parent environment.
     // The parent environment allows for variable lookups in outer scopes.
@@ -185,7 +196,7 @@ pub const Environment = struct {
         return Environment{
             .parent = parent,
             .values = std.StringHashMap(VariableBinding).init(allocator),
-            .types = std.StringHashMap(StructType).init(allocator),
+            .types = std.StringHashMap(*const StructType).init(allocator),
             .is_top_level = is_top_level,
         };
     }
@@ -205,6 +216,13 @@ pub const Environment = struct {
     pub fn get(self: *const Environment, key: []const u8) ?RuntimeValue {
         if (self.values.get(key)) |binding| return binding.value;
         if (self.parent) |parent_env| return parent_env.get(key);
+        return null;
+    }
+
+    // Gets the binding of `key`, looking in parent environments too.
+    pub fn getBinding(self: *Environment, key: []const u8) ?*VariableBinding {
+        if (self.values.getPtr(key)) |binding| return binding;
+        if (self.parent) |parent_env| return parent_env.getBinding(key);
         return null;
     }
 
@@ -243,7 +261,7 @@ pub const Environment = struct {
 
     // Declares a new type in the environment.
     // It adds a new struct type to the environment's types map.
-    pub fn declareType(self: *Environment, name: []const u8, typeValue: StructType) !void {
+    pub fn declareType(self: *Environment, name: []const u8, typeValue: *const StructType) !void {
         if (self.types.contains(name)) {
             return error.TypeAlreadyDeclared; // Type already exists, cannot redefine
         }
@@ -255,7 +273,7 @@ pub const Environment = struct {
     // It first checks the current environment for the type.
     // If the type is not found, it checks the parent environment recursively.
     // If the type is not found in any environment, it returns an error.
-    pub fn getType(self: *const Environment, name: []const u8) ?StructType {
+    pub fn getType(self: *const Environment, name: []const u8) ?*const StructType {
         if (self.types.get(name)) |typeValue| return typeValue;
         if (self.parent) |parent_env| return parent_env.getType(name);
         return null;

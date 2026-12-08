@@ -238,7 +238,6 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
             return try self.evalNode(tree, group.expression, env);
         },
         .expr_stmt => |expr_stmt| {
-            env.this_context = null; // Reset context of "this".
             // Evaluate the expression statement.
             return try self.evalNode(tree, expr_stmt, env);
         },
@@ -252,7 +251,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         .tuple => self.evalTuple(tree, node, env),
         .variable => |variable| {
             // Evaluate the variable declaration.
-            const value = try self.evalNode(tree, variable.expression, env);
+            const value = try self.copyValue(try self.evalNode(tree, variable.expression, env));
 
             const name = try self.getIdentifierName(tree, variable.name);
 
@@ -261,7 +260,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         },
         .constant => |constant| {
             // Evaluate the constant declaration.
-            const value = try self.evalNode(tree, constant.expression, env);
+            const value = try self.copyValue(try self.evalNode(tree, constant.expression, env));
 
             const name = try self.getIdentifierName(tree, constant.name);
 
@@ -302,7 +301,7 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
     const assignment = node.kind.assignment;
     const name_node = tree.getNode(assignment.target) orelse return self.report(.node_not_found, node.span, .{assignment.target});
 
-    const value = try self.evalNode(tree, assignment.value, env);
+    const value = try self.copyValue(try self.evalNode(tree, assignment.value, env));
 
     const name = switch (name_node.kind) {
         .identifier => try self.getIdentifierName(tree, assignment.target),
@@ -328,16 +327,12 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
             return value;
         },
         .member_access => {
-            var target = try self.evalNode(tree, name_node.kind.member_access.target, env);
-            const target_node = try self.getNode(tree, name_node.kind.member_access.target, node.span);
-            if (target_node.kind == .variable_ref) {
-                const target_name = try self.getIdentifierName(tree, target_node.kind.variable_ref);
-                if (env.values.getPtr(target_name)) |binding| {
-                    if (!binding.is_mutable) {
-                        return self.report(.assign_to_immutable, node.span, .{target_name});
-                    }
+            if (try self.rootBinding(tree, assignment.target, env)) |root| {
+                if (!root.binding.is_mutable) {
+                    return self.report(.assign_to_immutable, node.span, .{root.name});
                 }
             }
+            var target = try self.evalNode(tree, name_node.kind.member_access.target, env);
 
             const member = try self.getNode(tree, name_node.kind.member_access.member, node.span);
             const member_name = if (member.kind == .identifier) member.kind.identifier else "member";
@@ -346,7 +341,7 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
                 return self.report(.member_access_on_non_struct, node.span, .{ member_name, @tagName(target) });
             }
             if (!target.Struct.fields.contains(member_name)) {
-                return self.report(.unknown_struct_field, node.span, .{ member_name, target.Struct.type_name orelse "anonymous struct" });
+                return self.report(.unknown_struct_field, node.span, .{ member_name, target.Struct.typeName() });
             }
             try target.Struct.fields.put(member_name, value);
             return value;
@@ -358,6 +353,33 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
 
     // Return the assigned value.
     return value;
+}
+
+// Structs are values: anything that stores a value (a variable, argument, field,
+// array element, ...) stores a copy made here. Nested structs are copied too;
+// other values, including arrays, are shared.
+pub fn copyValue(self: *Self, value: runtime.RuntimeValue) Self.Error!runtime.RuntimeValue {
+    if (value != .Struct) return value;
+
+    const fields = try self.mem_alloc_arena.allocator().create(std.StringHashMap(runtime.RuntimeValue));
+    fields.* = try value.Struct.fields.clone();
+    var field_values = fields.valueIterator();
+    while (field_values.next()) |field| field.* = try self.copyValue(field.*);
+
+    return .{ .Struct = .{ .type = value.Struct.type, .fields = fields } };
+}
+
+// The variable a struct field path starts from, e.g. `p` for `p.a.b`.
+// `null` if the path starts from something else, like an array element or a call:
+// arrays are references, so their elements are always mutable.
+pub fn rootBinding(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtime.Environment) Self.Error!?struct { name: []const u8, binding: *runtime.VariableBinding } {
+    var node = try self.getNode(tree, node_id, .{ .start = node_id, .end = node_id + 1 });
+    while (node.kind == .member_access) node = try self.getNode(tree, node.kind.member_access.target, node.span);
+    if (node.kind != .variable_ref) return null;
+
+    const name = try self.getIdentifierName(tree, node.kind.variable_ref);
+    const binding = env.getBinding(name) orelse return null;
+    return .{ .name = name, .binding = binding };
 }
 
 // Gets the identifier name from the AST tree for a given node ID.
