@@ -72,6 +72,12 @@ const test_cases = [_]TestCase{
 
     // Loops.
     .{ .src = "brr i = 0; while (i < 10) { i += 1; }", .expect = &.{.{ "i", "10" }} },
+    // do-while: the body runs before the first check; `continue` goes to the check, `break` ends the loop.
+    .{ .src = "brr i = 10; do { i += 1; } while (i < 5);", .expect = &.{.{ "i", "11" }} },
+    .{ .src = "brr i = 0; do { i += 1; } while (i < 5);", .expect = &.{.{ "i", "5" }} },
+    .{ .src = "brr i = 0; brr s = 0; do { i += 1; if (i == 2) { continue; } s += i; } while (i < 4);", .expect = &.{ .{ "i", "4" }, .{ "s", "8" } } },
+    .{ .src = "brr i = 0; do { i += 1; if (i == 3) { break; } } while (true); brr after = i;", .expect = &.{.{ "after", "3" }} },
+    .{ .src = "fn f() { do { return 7; } while (true); } brr r = f();", .expect = &.{.{ "r", "7" }} },
     .{ .src = "brr i = 0; loop { i += 1; if (i == 5) { break; } }", .expect = &.{.{ "i", "5" }} },
     .{ .src = "brr s = 0; for (i in 0..5) { s += i; }", .expect = &.{.{ "s", "10" }} },
     .{ .src = "brr s = 0; for (i in 0..10) { if (i == 3) { break; } s += i; }", .expect = &.{.{ "s", "3" }} },

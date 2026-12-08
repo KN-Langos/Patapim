@@ -435,8 +435,9 @@ pub fn visitWhileLoop(self: *Self, tree: *const ast.Tree, span: common.Span, loo
     _ = visitee;
 
     try self.writeIndent();
-    try self.writer.print("{}while{}", .{
+    try self.writer.print("{}{s}{}", .{
         ansi.Style{ .foreground = .{ .basic = .yellow } },
+        if (loop.do_while) "do-while" else "while",
         ansi.Style{ .modifiers = .{ .reset = true } },
     });
     try self.writeSpan(span);

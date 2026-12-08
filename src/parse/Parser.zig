@@ -208,6 +208,7 @@ pub fn parseAnyStatement(self: *Self) Self.Error!usize {
     if (try self.parseMaybeConstantDeclaration()) |stmt| return stmt;
     if (try self.parseMaybeLoop()) |stmt| return stmt;
     if (try self.parseMaybeWhileLoop()) |stmt| return stmt;
+    if (try self.parseMaybeDoWhileLoop()) |stmt| return stmt;
     if (try self.parseMaybeForLoop()) |stmt| return stmt;
     if (try self.parseMaybeConditionalStatement()) |stmt| return stmt;
     if (try self.parseMaybeStructDeclStatement()) |stmt| return stmt;
@@ -570,6 +571,30 @@ pub fn parseMaybeWhileLoop(self: *Self) !?usize {
         .kind = .{ .while_loop = .{
             .condition = condition,
             .body = body,
+        } },
+    });
+}
+
+// `do { ... } while (condition);`
+pub fn parseMaybeDoWhileLoop(self: *Self) !?usize {
+    if (try self.maybe(.KW_DO) == null) return null; // This may not be a do-while loop statement.
+    try self.pushSpan();
+    defer _ = self.popSpan();
+
+    const body = try self.parseCodeBlock();
+
+    _ = try self.expect(.KW_WHILE);
+    _ = try self.expect(.LEFT_PAREN);
+    const condition = try self.parseExpression();
+    _ = try self.expect(.RIGHT_PAREN);
+    _ = try self.expect(.SEMICOLON);
+
+    return try self.tree.addNode(.{
+        .span = self.peekSpan(),
+        .kind = .{ .while_loop = .{
+            .condition = condition,
+            .body = body,
+            .do_while = true,
         } },
     });
 }
@@ -1527,6 +1552,28 @@ test "Parse simple while loop statement" {
             },
         },
     }, expr_node);
+}
+
+test "Parse do-while loop statement" {
+    const source = "do {} while(abc > 10);";
+    var lexer: Lexer = .{ .source = source };
+    var parser = Self.init(std.testing.allocator, &lexer);
+    defer parser.deinit(true);
+
+    const expr_id = (try parser.parseMaybeDoWhileLoop()).?;
+    const expr_node = parser.tree.getNode(expr_id).?;
+    try std.testing.expectEqual(ast.Node{
+        .span = .{ .start = 0, .end = source.len },
+        .kind = .{ .while_loop = .{ .condition = 4, .body = 0, .do_while = true } },
+    }, expr_node);
+
+    // `while (...)` and `;` are required after the body.
+    for ([_][]const u8{ "do {}", "do {} while(x)", "do {} (x);" }) |bad| {
+        var bad_lexer: Lexer = .{ .source = bad };
+        var bad_parser = Self.init(std.testing.allocator, &bad_lexer);
+        defer bad_parser.deinit(true);
+        if (bad_parser.parseMaybeDoWhileLoop()) |_| return error.TestExpectedError else |_| {}
+    }
 }
 
 test "Parse simple for loop statement" {

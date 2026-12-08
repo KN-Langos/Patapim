@@ -69,6 +69,8 @@ pub fn evalLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtim
 pub fn evalWhile(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const while_loop = node.kind.while_loop;
 
+    // `continue` in a do-while goes on to the condition, as in a while loop.
+    if (while_loop.do_while and !try evalLoopBody(self, tree, while_loop.body, env)) return .Null;
     while (Self.isTruthy(try self.evalNode(tree, while_loop.condition, env))) {
         if (!try evalLoopBody(self, tree, while_loop.body, env)) break;
     }
