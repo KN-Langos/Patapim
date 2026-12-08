@@ -167,6 +167,7 @@ pub const Interpreter = enum(u16) {
     argument_type_mismatch = 30,
     string_immutable = 31,
     slice_out_of_bounds = 32,
+    missing_native_library = 33,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -203,6 +204,7 @@ pub const Interpreter = enum(u16) {
             .argument_type_mismatch => .{ .message = "Argument {d} must be {s}, but got {s}.", .label = "Wrong argument type.", .err = error.RuntimeError },
             .string_immutable => .{ .message = "Strings can't be changed. Build a new string instead.", .label = "Strings are immutable.", .err = error.RuntimeError },
             .slice_out_of_bounds => .{ .message = "Slice {d}..{d} is out of bounds for a string of length {d}.", .label = "Slice out of bounds.", .err = error.IndexOutOfBounds },
+            .missing_native_library => .{ .message = "Native function '{s}' needs a library, e.g. `native \"lib.so\" fn {s}();`.", .label = "No library given.", .err = error.NativeFunctionLoadError },
         };
     }
 };

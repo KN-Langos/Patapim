@@ -44,7 +44,7 @@ fn runFile(cx: zli.CommandContext) !void {
     const source_file = try cwd.openFile(source_path, .{ .mode = .read_only });
     defer source_file.close();
 
-    const source = try source_file.readToEndAlloc(cx.allocator, 10_000);
+    const source = try source_file.readToEndAlloc(cx.allocator, std.math.maxInt(usize));
     defer cx.allocator.free(source);
 
     var lexer: patapim.Lexer = .{

@@ -122,7 +122,7 @@ pub fn Visitee(
                     }
                 },
                 else => {
-                    std.debug.print("Visitor: {any} on '{s}'\n", .{ info, tag_name });
+                    // Other payloads (float and boolean literals, ...) have no child nodes.
                 },
             }
         }

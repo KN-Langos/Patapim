@@ -164,6 +164,10 @@ const test_cases = [_]TestCase{
     .{ .src = "brr n = null; brr a = n[0];", .diagnostic = .not_indexable },
     .{ .src = "brr n = null; brr a = n();", .diagnostic = .not_callable },
 
+    // Native functions need a library that exists (#150).
+    .{ .src = "native fn f();", .diagnostic = .missing_native_library },
+    .{ .src = "native \"does-not-exist.so\" fn f();", .diagnostic = .native_function_load_failed },
+
     // Tuples.
     .{ .src = "brr t = (1, \"two\", 3); brr x = t.1;", .expect = &.{ .{ "t", "(1, two, 3)" }, .{ "x", "two" } } },
 
