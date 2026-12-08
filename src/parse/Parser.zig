@@ -3,6 +3,7 @@ const std = @import("std");
 const reportz = @import("reportz");
 
 const common = @import("../common.zig");
+const diagnostics = @import("../diagnostics.zig");
 const Lexer = @import("../Lexer.zig");
 const Token = Lexer.Token;
 const TokenType = Lexer.TokenType;
@@ -59,52 +60,26 @@ pub fn deinit(self: *Self, deinit_tree: bool) void {
 
 // ---< Helper and utility functions begin >---
 
-// Internal method for reporting error diagnostics.
+// Reports a diagnostic from `src/diagnostics.zig` at `span`, formatting its message with `args`.
 // This should be called in place of `error.*` whenever returning any errors.
-// Please examine the code below to get more details on usage before implementing new features.
-fn reportError(
-    self: *Self,
-    code: []const u8,
-    comptime message_fmt: []const u8,
-    message_args: anytype,
-    error_type: Self.Error,
-    additional_options: struct {
-        severity: reportz.reports.Severity = .@"error",
-        labels: []const reportz.reports.Label,
-        notes: []const reportz.reports.Note = &.{},
-    },
-) Self.Error {
+fn report(self: *Self, comptime diagnostic: diagnostics.Parser, span: common.Span, args: anytype) Self.Error {
     // This tells the compiler this function is unlikely to be called.
     @branchHint(.cold);
 
-    const diagnostic_alloc = self.diagnostic_arena.allocator();
-
-    try self.diagnostic_log.append(reportz.reports.Diagnostic{
-        .source_id = self.lexer.source_id,
-        .severity = additional_options.severity,
-        .code = code,
-        .message = try std.fmt.allocPrint(diagnostic_alloc, message_fmt, message_args),
-        // This ensures that labels and notes live at least as long as diagnostic_log field.
-        .labels = try common.deepClone(
-            []const reportz.reports.Label,
-            additional_options.labels,
-            diagnostic_alloc,
-        ),
-        .notes = try common.deepClone(
-            []const reportz.reports.Note,
-            additional_options.notes,
-            diagnostic_alloc,
-        ),
-    });
-
-    return error_type;
+    const built = try diagnostics.build(diagnostic, args, self.diagnostic_arena.allocator(), self.lexer.source_id, span);
+    try self.diagnostic_log.append(built);
+    return @errorCast(comptime diagnostic.info().err);
 }
 
 // Peek at the next token without advancing.
 fn peek(self: *Self) !Token {
     if (self.cached_token) |cached|
         return cached;
-    self.cached_token = try self.lexer.next(self.tree.allocator());
+    self.cached_token = self.lexer.next(self.tree.allocator()) catch |err| {
+        // Lexer errors are reported together with parser errors.
+        if (self.lexer.diagnostic) |diagnostic| try self.diagnostic_log.append(diagnostic);
+        return err;
+    };
     return self.cached_token.?; // We may do `.?` because we set it above.
 }
 
@@ -126,19 +101,7 @@ fn expect(self: *Self, expected_type: TokenType) Self.Error!Token {
         @branchHint(.unlikely);
         const invalid_token = try self.advance();
         // TODO: Make some kind of map to report expected tokens in a more pretty way.
-        return self.reportError(
-            "P001",
-            "Found invalid token. Expected '{any}' but got '{s}'.",
-            .{ expected_type, invalid_token.lexeme },
-            error.InvalidToken,
-            .{
-                .labels = &.{.{
-                    .color = .{ .basic = .magenta },
-                    .span = .{ .start = invalid_token.span.start, .end = invalid_token.span.end },
-                    .message = "Found this token.",
-                }},
-            },
-        );
+        return self.report(.invalid_token, .{ .start = invalid_token.span.start, .end = invalid_token.span.end }, .{ expected_type, invalid_token.lexeme });
     }
 }
 
@@ -240,19 +203,7 @@ pub fn parseAnyStatement(self: *Self) Self.Error!usize {
 
     // If nothing has returned up to this point, we assume that there
     // is no statement where it should be and panic.
-    return self.reportError(
-        "P002",
-        "Expected statement, but found something else.",
-        .{},
-        error.ExpectedStatement,
-        .{
-            .labels = &.{.{
-                .color = .{ .basic = .magenta },
-                .span = self.peekSpan().asReportz(),
-                .message = "Found this instead.",
-            }},
-        },
-    );
+    return self.report(.expected_statement, self.peekSpan(), .{});
 }
 
 pub fn parseMaybeExpressionStatement(self: *Self) !?usize {
@@ -896,19 +847,7 @@ pub fn parseAtom(self: *Self) !usize {
         .KW_IF => {
             return try self.parseInlineConditional();
         },
-        else => return self.reportError(
-            "P003",
-            "Expected an expression atom.",
-            .{},
-            error.ExpectedExpressionAtom,
-            .{
-                .labels = &.{.{
-                    .color = .{ .basic = .magenta },
-                    .span = token.span.asReportz(),
-                    .message = "Found this instead.",
-                }},
-            },
-        ),
+        else => return self.report(.expected_expression_atom, token.span, .{}),
     };
 }
 
@@ -1074,19 +1013,7 @@ pub fn parseParenthesizedExpr(self: *Self) Self.Error!usize {
 
         const token = try self.peek();
 
-        return self.reportError(
-            "P004",
-            "Not expected empty parentheses.",
-            .{},
-            error.UnexpectedToken,
-            .{
-                .labels = &.{.{
-                    .color = .{ .basic = .magenta },
-                    .span = token.span.asReportz(),
-                    .message = "Found empty parentheses.",
-                }},
-            },
-        );
+        return self.report(.empty_parentheses, token.span, .{});
     }
 
     const expr = try self.parseExpression();
@@ -1712,6 +1639,22 @@ test "Parse broken simple addition expression expecting error" {
         error.ExpectedExpressionAtom,
         parser.parseExpression(),
     );
+    const log = parser.diagnostic_log.items;
+    try std.testing.expectEqual(1, log.len);
+    try std.testing.expectEqualStrings(diagnostics.code(diagnostics.Parser.expected_expression_atom), log[0].code.?);
+}
+
+test "Lexer errors are added to the parser's diagnostic log" {
+    const source = "brr s = \"unterminated;";
+    var lexer: Lexer = .{ .source = source };
+    var parser = Self.init(std.testing.allocator, &lexer);
+    defer parser.deinit(true);
+
+    try std.testing.expectError(error.UnterminatedStringLiteral, parser.parseWholeSource());
+    const log = parser.diagnostic_log.items;
+    try std.testing.expectEqual(1, log.len);
+    try std.testing.expectEqualStrings(diagnostics.code(diagnostics.Lexer.unterminated_string_literal), log[0].code.?);
+    try std.testing.expectEqual(1, log[0].labels.len);
 }
 
 test "Parse simple addition expression" {

@@ -3,6 +3,7 @@ const std = @import("std");
 const reportz = @import("reportz");
 
 const common = @import("../common.zig");
+const diagnostics = @import("../diagnostics.zig");
 const ast = @import("../parse/ast.zig");
 const intrinsics = @import("intrinsics.zig");
 const runtime = @import("runtime.zig");
@@ -142,43 +143,14 @@ pub const Error = error{
     Return,
 } || runtime.Error || std.DynLib.Error || std.mem.Allocator.Error;
 
-// Reports an error with the given code, message format, and arguments.
-// It appends the error to the diagnostic log and returns the specified error type.
-pub fn reportError(
-    self: *Self,
-    code: []const u8,
-    comptime message_fmt: []const u8,
-    message_args: anytype,
-    error_type: Self.Error,
-    additional_options: struct {
-        severity: reportz.reports.Severity = .@"error",
-        labels: []const reportz.reports.Label,
-        notes: []const reportz.reports.Note = &.{},
-    },
-) Self.Error {
+// Reports a diagnostic from `src/diagnostics.zig` at `span`, formatting its message with `args`.
+// It appends the diagnostic to the log and returns the diagnostic's error.
+pub fn report(self: *Self, comptime diagnostic: diagnostics.Interpreter, span: common.Span, args: anytype) Self.Error {
     @branchHint(.cold);
 
-    const diagnostic_alloc = self.diagnostic_arena.allocator();
-
-    try self.diagnostic_log.append(reportz.reports.Diagnostic{
-        .source_id = self.source_id,
-        .severity = additional_options.severity,
-        .code = code,
-        .message = try std.fmt.allocPrint(diagnostic_alloc, message_fmt, message_args),
-        // This ensures that labels and notes live at least as long as diagnostic_log field.
-        .labels = try common.deepClone(
-            []const reportz.reports.Label,
-            additional_options.labels,
-            diagnostic_alloc,
-        ),
-        .notes = try common.deepClone(
-            []const reportz.reports.Note,
-            additional_options.notes,
-            diagnostic_alloc,
-        ),
-    });
-
-    return error_type;
+    const built = try diagnostics.build(diagnostic, args, self.diagnostic_arena.allocator(), self.source_id, span);
+    try self.diagnostic_log.append(built);
+    return @errorCast(comptime diagnostic.info().err);
 }
 
 // Interprets the AST tree starting from the root node.
@@ -242,19 +214,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
                 }
             } else if (target == .Tuple and member.kind == .integer_literal) {
                 if (member.kind.integer_literal >= target.Tuple.len) {
-                    return self.reportError(
-                        "I013",
-                        "Tuple index out of bounds: {d}.",
-                        .{member.kind.integer_literal},
-                        error.IndexOutOfBounds,
-                        .{
-                            .labels = &.{.{
-                                .color = .{ .basic = .red },
-                                .span = node.span.asReportz(),
-                                .message = "Tuple index out of bounds.",
-                            }},
-                        },
-                    );
+                    return self.report(.tuple_index_out_of_bounds, node.span, .{member.kind.integer_literal});
                 }
 
                 return target.Tuple[member.kind.integer_literal];
@@ -277,54 +237,18 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
                     }
                 }
 
-                return self.reportError(
-                    "I016",
-                    "Field or method '{s}' does not exist in struct type '{s}'.",
-                    .{ member.kind.identifier, target.Struct.type_name.? },
-                    error.RuntimeError,
-                    .{
-                        .labels = &.{.{
-                            .color = .{ .basic = .red },
-                            .span = node.span.asReportz(),
-                            .message = "Field or method does not exist in struct type.",
-                        }},
-                    },
-                );
+                return self.report(.unknown_field_or_method, node.span, .{ member.kind.identifier, target.Struct.type_name.? });
             }
 
             // temporary solution
-            return self.reportError(
-                "I006",
-                "Unsupported node type: {s}",
-                .{@tagName(node.kind)},
-                error.UnsupportedNodeType,
-                .{
-                    .labels = &.{.{
-                        .color = .{ .basic = .red },
-                        .span = node.span.asReportz(),
-                        .message = "Unsupported node type.",
-                    }},
-                },
-            );
+            return self.report(.unsupported_node, node.span, .{@tagName(node.kind)});
         },
         .integer_literal => runtime.RuntimeValue{ .Integer = @intCast(node.kind.integer_literal) },
         .float_literal => runtime.RuntimeValue{ .Float = node.kind.float_literal },
         .boolean_literal => runtime.RuntimeValue{ .Boolean = node.kind.boolean_literal },
         .string_literal => runtime.RuntimeValue{ .String = node.kind.string_literal },
         .identifier => |identifier| {
-            const value = lookup(env, identifier) orelse return self.reportError(
-                "I002",
-                "Identifier '{s}' not found in the current environment.",
-                .{identifier},
-                error.RuntimeError,
-                .{
-                    .labels = &.{.{
-                        .color = .{ .basic = .red },
-                        .span = node.span.asReportz(),
-                        .message = "Identifier not found.",
-                    }},
-                },
-            );
+            const value = lookup(env, identifier) orelse return self.report(.identifier_not_found, node.span, .{identifier});
             return value;
         },
         .assignment => try self.evalAssignment(tree, node, env),
@@ -343,19 +267,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
             const name = try self.getIdentifierName(tree, variable_ref);
 
             // Evaluate the variable reference.
-            const value = lookup(env, name) orelse return self.reportError(
-                "I009",
-                "Identifier '{s}' not found in the current environment.",
-                .{name},
-                error.RuntimeError,
-                .{
-                    .labels = &.{.{
-                        .color = .{ .basic = .red },
-                        .span = node.span.asReportz(),
-                        .message = "Identifier not found.",
-                    }},
-                },
-            );
+            const value = lookup(env, name) orelse return self.report(.identifier_not_found, node.span, .{name});
             return value;
         },
         .tuple => |tuple| {
@@ -417,19 +329,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         .for_loop => return try self.evalForLoop(tree, node, env),
         .break_stmt, .continue_stmt => {
             const keyword = if (node.kind == .break_stmt) "break" else "continue";
-            if (self.loop_depth == 0) return self.reportError(
-                "I018",
-                "'{s}' outside of a loop.",
-                .{keyword},
-                error.RuntimeError,
-                .{
-                    .labels = &.{.{
-                        .color = .{ .basic = .red },
-                        .span = node.span.asReportz(),
-                        .message = "Not inside a loop.",
-                    }},
-                },
-            );
+            if (self.loop_depth == 0) return self.report(.break_outside_loop, node.span, .{keyword});
             return if (node.kind == .break_stmt) error.Break else error.Continue;
         },
         .return_stmt => |returnStmt| {
@@ -453,19 +353,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
                 const field_name = try self.getIdentifierName(tree, field_node.kind.field_def.name);
 
                 if (!struct_type.hasField(field_name)) {
-                    return self.reportError(
-                        "I014",
-                        "Field '{s}' does not exist in struct type '{s}'.",
-                        .{ field_name, type_name },
-                        error.RuntimeError,
-                        .{
-                            .labels = &.{.{
-                                .color = .{ .basic = .red },
-                                .span = field_node.span.asReportz(),
-                                .message = "Field does not exist in struct type.",
-                            }},
-                        },
-                    );
+                    return self.report(.unknown_struct_field, field_node.span, .{ field_name, type_name });
                 }
 
                 const field_value = try self.evalNode(tree, field_node.kind.field_def.value, env);
@@ -486,38 +374,14 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         else => {
             LOG.warn("Unsupported node type: {s}", .{@tagName(node.kind)});
 
-            return self.reportError(
-                "I006",
-                "Unsupported node type: {s}",
-                .{@tagName(node.kind)},
-                error.UnsupportedNodeType,
-                .{
-                    .labels = &.{.{
-                        .color = .{ .basic = .red },
-                        .span = node.span.asReportz(),
-                        .message = "Unsupported node type.",
-                    }},
-                },
-            );
+            return self.report(.unsupported_node, node.span, .{@tagName(node.kind)});
         },
     };
 }
 
 pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
     const assignment = node.kind.assignment;
-    const name_node = tree.getNode(assignment.target) orelse return self.reportError(
-        "I010",
-        "Node with ID {} does not exist.",
-        .{assignment.target},
-        error.InvalidNodeId,
-        .{
-            .labels = &.{.{
-                .color = .{ .basic = .red },
-                .span = node.span.asReportz(),
-                .message = "Node ID out of bounds.",
-            }},
-        },
-    );
+    const name_node = tree.getNode(assignment.target) orelse return self.report(.node_not_found, node.span, .{assignment.target});
 
     const value = try self.evalNode(tree, assignment.value, env);
 
@@ -530,35 +394,11 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
 
             //implement error handling
             if (index != .Integer) {
-                return self.reportError(
-                    "I012",
-                    "Index not an integer, found instead {s}.",
-                    .{@tagName(index)},
-                    error.IndexNotAnInteger,
-                    .{
-                        .labels = &.{.{
-                            .color = .{ .basic = .red },
-                            .span = node.span.asReportz(),
-                            .message = "must use Integer as index",
-                        }},
-                    },
-                );
+                return self.report(.index_not_integer, node.span, .{@tagName(index)});
             }
 
             if (index.Integer < 0 or index.Integer >= array.Array.items.len) {
-                return self.reportError(
-                    "I011",
-                    "Index out of bounds {d}.",
-                    .{index.Integer},
-                    error.IndexOutOfBounds,
-                    .{
-                        .labels = &.{.{
-                            .color = .{ .basic = .red },
-                            .span = node.span.asReportz(),
-                            .message = "Node index out of bounds.",
-                        }},
-                    },
-                );
+                return self.report(.index_out_of_bounds, node.span, .{index.Integer});
             }
             const array_index: usize = @intCast(index.Integer);
 
@@ -573,38 +413,14 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
 
             if (env.values.getPtr(target_name)) |binding| {
                 if (!binding.is_mutable) {
-                    return self.reportError(
-                        "I017",
-                        "Cannot assign to immutable variable '{s}'.",
-                        .{target_name},
-                        error.CannotModifyImmutableVariable,
-                        .{
-                            .labels = &.{.{
-                                .color = .{ .basic = .red },
-                                .span = node.span.asReportz(),
-                                .message = "Variable is immutable.",
-                            }},
-                        },
-                    );
+                    return self.report(.assign_to_immutable, node.span, .{target_name});
                 }
             }
 
             const member = try self.getNode(tree, name_node.kind.member_access.member, node.span);
 
             if (!target.Struct.fields.contains(member.kind.identifier)) {
-                return self.reportError(
-                    "I014",
-                    "Field '{s}' does not exist in struct type '{s}'.",
-                    .{ member.kind.identifier, target.Struct.type_name.? },
-                    error.RuntimeError,
-                    .{
-                        .labels = &.{.{
-                            .color = .{ .basic = .red },
-                            .span = node.span.asReportz(),
-                            .message = "Field does not exist in struct type.",
-                        }},
-                    },
-                );
+                return self.report(.unknown_struct_field, node.span, .{ member.kind.identifier, target.Struct.type_name.? });
             }
             try target.Struct.fields.put(member.kind.identifier, value);
             return value;
@@ -895,19 +711,7 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
             break :blk .{ .Integer = left_val ^ right_val };
         },
         // RANGE: This is a placeholder for range operator.
-        else => return self.reportError(
-            "I004",
-            "Unsupported binary operator: {s}",
-            .{@tagName(binary_expr.operator)},
-            error.UnsupportedNodeType,
-            .{
-                .labels = &.{.{
-                    .color = .{ .basic = .red },
-                    .span = node.span.asReportz(),
-                    .message = "Unsupported binary operator.",
-                }},
-            },
-        ),
+        else => return self.report(.unsupported_binary_operator, node.span, .{@tagName(binary_expr.operator)}),
     };
 }
 
@@ -938,19 +742,7 @@ pub fn evalUnaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *r
         },
         // INCREMENT: This is a placeholder for increment operator.
         // DECREMENT: This is a placeholder for decrement operator.
-        else => return self.reportError(
-            "I005",
-            "Unsupported unary operator: {s}",
-            .{@tagName(unary_expr.operator)},
-            error.UnsupportedNodeType,
-            .{
-                .labels = &.{.{
-                    .color = .{ .basic = .red },
-                    .span = node.span.asReportz(),
-                    .message = "Unsupported unary operator.",
-                }},
-            },
-        ),
+        else => return self.report(.unsupported_unary_operator, node.span, .{@tagName(unary_expr.operator)}),
     };
 }
 
@@ -1024,19 +816,7 @@ pub fn evalNativeFunctionDeclaration(self: *Self, tree: *const ast.Tree, node: a
     const symbol_name_with_null = try std.mem.concat(self.allocator, u8, &[_][]const u8{ symbol_name, "\x00" });
     defer self.allocator.free(symbol_name_with_null);
 
-    const fn_ptr = library.lookup(*const fn ([*]const runtime.RuntimeValue, usize, *runtime.RuntimeValue) callconv(.C) void, symbol_name_with_null[0 .. symbol_name_with_null.len - 1 :0]) orelse return self.reportError(
-        "I017",
-        "Failed to load native function '{s}' from library '{s}'.",
-        .{ symbol_name, parsed_abi.lib },
-        error.NativeFunctionLoadError,
-        .{
-            .labels = &.{.{
-                .color = .{ .basic = .red },
-                .span = node.span.asReportz(),
-                .message = "Failed to load native function.",
-            }},
-        },
-    );
+    const fn_ptr = library.lookup(*const fn ([*]const runtime.RuntimeValue, usize, *runtime.RuntimeValue) callconv(.C) void, symbol_name_with_null[0 .. symbol_name_with_null.len - 1 :0]) orelse return self.report(.native_function_load_failed, node.span, .{ symbol_name, parsed_abi.lib });
 
     const params = try self.mem_alloc_arena.allocator().alloc(runtime.NativeFunctionValue.Arg, native_function_decl.parameters.len);
     for (native_function_decl.parameters, 0..) |param, i| {
@@ -1101,19 +881,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             defer self.allocator.free(args);
 
             if (func_call.arguments.len != native_fn.parameters.len) {
-                return self.reportError(
-                    "I014",
-                    "Native function expects {d} arguments, but got {d}.",
-                    .{ native_fn.parameters.len, func_call.arguments.len }, // TODO: Provide nice name.
-                    error.RuntimeError,
-                    .{
-                        .labels = &.{.{
-                            .color = .{ .basic = .red },
-                            .span = node.span.asReportz(),
-                            .message = "Argument count mismatch.",
-                        }},
-                    },
-                );
+                return self.report(.native_argument_count_mismatch, node.span, .{ native_fn.parameters.len, func_call.arguments.len });
             }
 
             for (func_call.arguments, 0..) |arg_id, i| {
@@ -1133,19 +901,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
                 };
 
                 if (native_fn.parameters[i].type != .Unknown and native_fn.parameters[i].type != runtime_type) {
-                    return self.reportError(
-                        "I015",
-                        "Native function parameter {d} expects type {s}, but got {s}.",
-                        .{ i, @tagName(native_fn.parameters[i].type), @tagName(runtime_type) },
-                        error.RuntimeError,
-                        .{
-                            .labels = &.{.{
-                                .color = .{ .basic = .red },
-                                .span = node.span.asReportz(),
-                                .message = "Argument type mismatch.",
-                            }},
-                        },
-                    );
+                    return self.report(.native_argument_type_mismatch, node.span, .{ i, @tagName(native_fn.parameters[i].type), @tagName(runtime_type) });
                 }
             }
 
@@ -1153,19 +909,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             native_fn.fn_ptr(args.ptr, args.len, &result);
         },
 
-        else => return self.reportError(
-            "I014",
-            "Called value is not a function or intrinsic.",
-            .{},
-            error.RuntimeError,
-            .{
-                .labels = &.{.{
-                    .color = .{ .basic = .red },
-                    .span = node.span.asReportz(),
-                    .message = "This is not callable.",
-                }},
-            },
-        ),
+        else => return self.report(.not_callable, node.span, .{}),
     }
 
     env.this_context = result;
@@ -1243,19 +987,7 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
         const end_value = try self.evalNode(tree, iterable.kind.binary_operator.right, env);
 
         if (start_value != .Integer or end_value != .Integer) {
-            return self.reportError(
-                "I003",
-                "Range start and end values must be an integer, found: {s} and {s}",
-                .{ @tagName(start_value), @tagName(end_value) },
-                error.InvalidTypeForRange,
-                .{
-                    .labels = &.{.{
-                        .color = .{ .basic = .red },
-                        .span = iterable.span.asReportz(),
-                        .message = "Invalid range start or end value type.",
-                    }},
-                },
-            );
+            return self.report(.range_bounds_not_integers, iterable.span, .{ @tagName(start_value), @tagName(end_value) });
         }
 
         var i = start_value.Integer;
@@ -1287,19 +1019,7 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
                 if (!try self.evalLoopBody(tree, for_loop.body, loop_env)) break;
             }
         },
-        else => return self.reportError(
-            "I006",
-            "For loop iterable must be an array or a string, found: {s}",
-            .{@tagName(iterable_value)},
-            error.RuntimeError,
-            .{
-                .labels = &.{.{
-                    .color = .{ .basic = .red },
-                    .span = iterable.span.asReportz(),
-                    .message = "Invalid iterable type.",
-                }},
-            },
-        ),
+        else => return self.report(.invalid_for_iterable, iterable.span, .{@tagName(iterable_value)}),
     }
 
     return .Void;
@@ -1339,85 +1059,14 @@ fn isTruthy(value: runtime.RuntimeValue) bool {
 // Gets the identifier name from the AST tree for a given node ID.
 // This function retrieves the identifier node and checks if it is of the correct type.
 fn getIdentifierName(self: *Self, tree: *const ast.Tree, node_id: usize) Self.Error![]const u8 {
-    const identifier_node = tree.getNode(node_id) orelse return self.reportError(
-        "I007",
-        "Identifier with ID {} does not exist.",
-        .{node_id},
-        error.InvalidNodeId,
-        .{
-            .labels = &.{.{
-                .color = .{ .basic = .red },
-                .span = (common.Span{ .start = node_id, .end = node_id + 1 }).asReportz(),
-                .message = "Variable name ID out of bounds.",
-            }},
-        },
-    );
+    const identifier_node = tree.getNode(node_id) orelse return self.report(.identifier_node_not_found, common.Span{ .start = node_id, .end = node_id + 1 }, .{node_id});
 
     const identifier = switch (identifier_node.kind) {
         .identifier => identifier_node.kind.identifier,
-        else => return self.reportError(
-            "I008",
-            "Name must be an identifier, found: {s}",
-            .{@tagName(identifier_node.kind)},
-            error.UnsupportedNodeType,
-            .{
-                .labels = &.{.{
-                    .color = .{ .basic = .red },
-                    .span = identifier_node.span.asReportz(),
-                    .message = "Invalid name.",
-                }},
-            },
-        ),
+        else => return self.report(.name_not_identifier, identifier_node.span, .{@tagName(identifier_node.kind)}),
     };
 
     return identifier;
-}
-
-// must be used on floats or ints only
-fn addOne(value: runtime.RuntimeValue) runtime.RuntimeValue {
-    var return_val: runtime.RuntimeValue = value;
-
-    switch (value) {
-        .Float => |val| {
-            return_val = runtime.RuntimeValue{ .Float = val + 1.0 };
-        },
-        .Integer => |val| {
-            return_val = runtime.RuntimeValue{ .Integer = val + 1 };
-        },
-        else => unreachable,
-    }
-    return return_val;
-}
-
-//helper function for spreads in arrays maybe to be reimplemented or deleted in future
-fn compare(self: *Self, t1: runtime.RuntimeValue, t2: runtime.RuntimeValue) Self.Error!isize {
-    const Tag = std.meta.Tag(runtime.RuntimeValue);
-    const tag1 = @as(Tag, t1);
-    const tag2 = @as(Tag, t2);
-
-    if (tag1 != tag2) {
-        return self.reportError("I010", "Spread must contain two values of the same type: {s}, {s}", .{ @tagName(tag1), @tagName(tag2) }, error.WrongArgumentForSpread, .{ .labels = &.{.{
-            .color = .{ .basic = .red },
-            .span = .{ .start = 0, .end = 1 },
-            .message = "Invalid type",
-        }} });
-    }
-
-    return switch (t1) {
-        .Float => |val1| {
-            const val2 = t2.Float;
-            return if (val1 == val2) 0 else if (val1 > val2) 1 else -1;
-        },
-        .Integer => |val1| {
-            const val2 = t2.Integer;
-            return if (val1 == val2) 0 else if (val1 > val2) 1 else -1;
-        },
-        else => self.reportError("I009", "Spread must be made of numeric types, found instead {s}", .{@tagName(tag1)}, error.WrongArgumentForSpread, .{ .labels = &.{.{
-            .color = .{ .basic = .red },
-            .span = .{ .start = 0, .end = 1 },
-            .message = "Invalid type.",
-        }} }),
-    };
 }
 
 pub fn evalArrayLiteral(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
@@ -1438,19 +1087,7 @@ pub fn evalArrayLiteral(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
         };
     }
 
-    return self.reportError(
-        "I006",
-        "Unsupported node type: {s}",
-        .{@tagName(node.kind)},
-        error.UnsupportedNodeType,
-        .{
-            .labels = &.{.{
-                .color = .{ .basic = .red },
-                .span = node.span.asReportz(),
-                .message = "Unsupported node type.",
-            }},
-        },
-    );
+    return self.report(.unsupported_node, node.span, .{@tagName(node.kind)});
 }
 
 pub fn evalIndexedAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
@@ -1459,35 +1096,11 @@ pub fn evalIndexedAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env
     const target = try evalNode(self, tree, index_access.target, env);
 
     if (index != .Integer) {
-        return self.reportError(
-            "I012",
-            "Index not an integer, found instead {s}.",
-            .{@tagName(index)},
-            error.IndexNotAnInteger,
-            .{
-                .labels = &.{.{
-                    .color = .{ .basic = .red },
-                    .span = node.span.asReportz(),
-                    .message = "must use Integer as index",
-                }},
-            },
-        );
+        return self.report(.index_not_integer, node.span, .{@tagName(index)});
     }
 
     if (index.Integer < 0 or index.Integer >= target.Array.items.len) {
-        return self.reportError(
-            "I011",
-            "Index out of bounds {d}.",
-            .{index.Integer},
-            error.IndexOutOfBounds,
-            .{
-                .labels = &.{.{
-                    .color = .{ .basic = .red },
-                    .span = node.span.asReportz(),
-                    .message = "Node index out of bounds.",
-                }},
-            },
-        );
+        return self.report(.index_out_of_bounds, node.span, .{index.Integer});
     }
 
     const usize_index: usize = @intCast(index.Integer);
@@ -1529,19 +1142,7 @@ fn parseAbiString(tree: *const ast.Tree, abi: usize) Self.Error!AbiParts {
 }
 
 fn getNode(self: *Self, tree: *const ast.Tree, node_id: usize, span: common.Span) Self.Error!ast.Node {
-    const node_value = tree.getNode(node_id) orelse return self.reportError(
-        "I001",
-        "Node with ID {} does not exist.",
-        .{node_id},
-        error.InvalidNodeId,
-        .{
-            .labels = &.{.{
-                .color = .{ .basic = .red },
-                .span = span.asReportz(),
-                .message = "Node ID out of bounds.",
-            }},
-        },
-    );
+    const node_value = tree.getNode(node_id) orelse return self.report(.node_not_found, span, .{node_id});
 
     return node_value;
 }
