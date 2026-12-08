@@ -23,6 +23,7 @@ test {
     _ = @import("parse/ast.zig");
     _ = @import("interpreter/Interpreter.zig");
     _ = @import("interpreter/runtime.zig");
+    _ = @import("interpreter/tests.zig");
     _ = @import("analysis/Metadata.zig");
     _ = @import("analysis/ItemNameBindingPass.zig");
     _ = @import("analysis/NameResolutionPass.zig");
