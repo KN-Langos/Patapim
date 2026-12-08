@@ -1024,7 +1024,7 @@ pub fn evalNativeFunctionDeclaration(self: *Self, tree: *const ast.Tree, node: a
     const symbol_name_with_null = try std.mem.concat(self.allocator, u8, &[_][]const u8{ symbol_name, "\x00" });
     defer self.allocator.free(symbol_name_with_null);
 
-    const fn_ptr = library.lookup(*const fn (*const runtime.RuntimeValue, usize, *runtime.RuntimeValue) callconv(.C) void, symbol_name_with_null[0 .. symbol_name_with_null.len - 1 :0]) orelse return self.reportError(
+    const fn_ptr = library.lookup(*const fn ([*]const runtime.RuntimeValue, usize, *runtime.RuntimeValue) callconv(.C) void, symbol_name_with_null[0 .. symbol_name_with_null.len - 1 :0]) orelse return self.reportError(
         "I017",
         "Failed to load native function '{s}' from library '{s}'.",
         .{ symbol_name, parsed_abi.lib },
@@ -1051,9 +1051,7 @@ pub fn evalNativeFunctionDeclaration(self: *Self, tree: *const ast.Tree, node: a
         .fn_ptr = fn_ptr,
     };
 
-    const fn_key = try std.fmt.allocPrint(self.mem_alloc_arena.allocator(), "{s}/{}", .{ func_name, native_function_decl.parameters.len });
-
-    try env.define(fn_key, .{ .NativeFunction = native_function_value }, false);
+    try env.define(func_name, .{ .NativeFunction = native_function_value }, false);
     return .{ .NativeFunction = native_function_value };
 }
 
@@ -1152,7 +1150,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             }
 
             // Call the native function.
-            native_fn.fn_ptr(&args[0], args.len, &result);
+            native_fn.fn_ptr(args.ptr, args.len, &result);
         },
 
         else => return self.reportError(

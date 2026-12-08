@@ -115,7 +115,7 @@ pub const FunctionValue = struct {
 pub const NativeFunctionValue = struct {
     name: []const u8, // The name of the native function.
     parameters: []const Arg, // The parameters of the native function.
-    fn_ptr: *const fn (*const RuntimeValue, usize, *RuntimeValue) callconv(.C) void,
+    fn_ptr: *const fn ([*]const RuntimeValue, usize, *RuntimeValue) callconv(.C) void,
 
     pub const Arg = struct {
         name: []const u8,
