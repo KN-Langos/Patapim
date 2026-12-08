@@ -6,15 +6,15 @@ const Self = @import("../Interpreter.zig");
 const runtime = @import("../runtime.zig");
 
 // Evaluates `import "x.brr";` (copies the file's exports here) or `import "x.brr" as x;`.
-pub fn evalImport(self: *Self, tree: *const ast.Tree, node_id: usize, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+pub fn evalImport(self: *Self, node_id: usize, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const import = node.kind.import;
     // `Program` loaded the file before the run started.
     const program = self.program orelse return self.report(.import_not_loaded, node.span, .{});
-    const imported = program.importedModule(tree, node_id) orelse return self.report(.import_not_loaded, node.span, .{});
+    const imported = program.importedModule(self.tree, node_id) orelse return self.report(.import_not_loaded, node.span, .{});
     const module = try runModule(self, imported);
 
     if (import.opt_rename) |rename| {
-        const name = try self.getIdentifierName(tree, rename);
+        const name = try self.getIdentifierName(rename);
         if (env.values.contains(name)) return self.report(.import_conflict, node.span, .{name});
         try env.define(name, .{ .Module = module }, false);
         return .Null;
@@ -38,13 +38,13 @@ fn runModule(self: *Self, module: *const Program.Module) Self.Error!runtime.Modu
 
     // The scope lives for the whole run: the file's functions keep using it.
     const env = try self.allocator.create(runtime.Environment);
-    env.* = try runtime.Environment.init(self.allocator, null, true);
+    env.* = try runtime.Environment.init(self.allocator, null);
     try self.markCaptured(env);
 
     const importer_tree = self.tree;
     self.tree = &module.parser.tree;
     defer self.tree = importer_tree;
-    _ = self.evalNode(self.tree, module.root, env) catch |err| switch (err) {
+    _ = self.evalNode(module.root, env) catch |err| switch (err) {
         error.Return => {}, // Top-level `return` ends the imported file.
         else => return err,
     };

@@ -8,10 +8,10 @@ const runtime = @import("../runtime.zig");
 
 // A function value with `parameters` (`parameter` nodes) and `body`, run in `env` when called.
 // The caller keeps `env` alive.
-pub fn makeFunctionValue(self: *Self, tree: *const ast.Tree, parameters: []const usize, body: usize, env: *runtime.Environment) Self.Error!runtime.FunctionValue {
+pub fn makeFunctionValue(self: *Self, parameters: []const usize, body: usize, env: *runtime.Environment) Self.Error!runtime.FunctionValue {
     const param_names = try self.mem_alloc_arena.allocator().alloc([]const u8, parameters.len);
     for (parameters, param_names) |param, *name| {
-        name.* = try self.getIdentifierName(tree, tree.getNodeUnsafe(param).kind.parameter.name);
+        name.* = try self.getIdentifierName(self.tree.getNodeUnsafe(param).kind.parameter.name);
     }
     return .{
         .parameters = param_names,
@@ -22,30 +22,30 @@ pub fn makeFunctionValue(self: *Self, tree: *const ast.Tree, parameters: []const
 }
 
 // Evaluates a closure, `(a, b) -> { ... }`, to a function that keeps using the scope it was created in.
-pub fn evalClosure(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+pub fn evalClosure(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const closure = node.kind.closure;
     try self.markCaptured(env);
-    return .{ .Function = try makeFunctionValue(self, tree, closure.parameters, closure.body, env) };
+    return .{ .Function = try makeFunctionValue(self, closure.parameters, closure.body, env) };
 }
 
 // Evaluates a function definition and defines the function in `env`.
-pub fn evalFunctionDefinition(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+pub fn evalFunctionDefinition(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const function_def = node.kind.function_def;
     // Evaluate the function definition.
-    const func_name = try self.getIdentifierName(tree, function_def.name);
+    const func_name = try self.getIdentifierName(function_def.name);
 
     // The function keeps its defining scope alive.
     try self.markCaptured(env);
-    const function_value = try makeFunctionValue(self, tree, function_def.parameters, function_def.body, env);
+    const function_value = try makeFunctionValue(self, function_def.parameters, function_def.body, env);
 
     // Define the function in the environment.
     try env.define(func_name, .{ .Function = function_value }, true);
     return .{ .Function = function_value };
 }
 
-pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+pub fn evalFunctionCall(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const func_call = node.kind.function_call;
-    const func_value = try self.evalNode(tree, func_call.target, env);
+    const func_value = try self.evalNode(func_call.target, env);
     var result: runtime.RuntimeValue = .Null;
 
     switch (func_value) {
@@ -58,7 +58,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             defer self.releaseEnv(func_env);
 
             for (fun.parameters, 0..) |param_name, i| {
-                const arg = try self.copyValue(try self.evalNode(tree, func_call.arguments[i], env));
+                const arg = try self.copyValue(try self.evalNode(func_call.arguments[i], env));
                 try func_env.define(param_name, arg, true);
             }
             if (fun.this) |this|
@@ -74,7 +74,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             self.tree = fun.tree;
             defer self.tree = caller_tree;
 
-            _ = self.evalNode(fun.tree, fun.body_id, func_env) catch |err| switch (err) {
+            _ = self.evalNode(fun.body_id, func_env) catch |err| switch (err) {
                 error.Return => result = self.return_value,
                 else => return err,
             };
@@ -85,7 +85,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             defer self.allocator.free(args);
 
             for (0..func_call.arguments.len) |i| {
-                const arg = try self.evalNode(tree, func_call.arguments[i], env);
+                const arg = try self.evalNode(func_call.arguments[i], env);
                 args[i] = arg;
             }
 
@@ -112,7 +112,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             }
 
             for (func_call.arguments, 0..) |arg_id, i| {
-                args[i] = try self.evalNode(tree, arg_id, env);
+                args[i] = try self.evalNode(arg_id, env);
                 const runtime_type: ast.Type = switch (args[i]) {
                     .Integer => .Int,
                     .Float => .Float,
@@ -145,13 +145,13 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
 
 // Evaluates a native function declaration.
 // It loads the native function from a shared library and registers it in the environment.
-pub fn evalNativeFunctionDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+pub fn evalNativeFunctionDeclaration(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const native_function_decl = node.kind.native_function_decl;
 
     // Evaluate the native function declaration.
-    const func_name = try self.getIdentifierName(tree, native_function_decl.name);
+    const func_name = try self.getIdentifierName(native_function_decl.name);
     const abi = native_function_decl.abi orelse return self.report(.missing_native_library, node.span, .{ func_name, func_name });
-    const parsed_abi = try parseAbiString(tree, abi);
+    const parsed_abi = try parseAbiString(self, abi);
 
     const symbol_name = if (parsed_abi.sym) |sym| sym else func_name;
     var library = std.DynLib.open(parsed_abi.lib) catch return self.report(.native_function_load_failed, node.span, .{ symbol_name, parsed_abi.lib });
@@ -163,8 +163,8 @@ pub fn evalNativeFunctionDeclaration(self: *Self, tree: *const ast.Tree, node: a
 
     const params = try self.mem_alloc_arena.allocator().alloc(runtime.NativeFunctionValue.Arg, native_function_decl.parameters.len);
     for (native_function_decl.parameters, 0..) |param, i| {
-        const param_node = tree.getNode(param).?;
-        const name = try self.getIdentifierName(tree, param_node.kind.native_parameter.name);
+        const param_node = self.tree.getNode(param).?;
+        const name = try self.getIdentifierName(param_node.kind.native_parameter.name);
         params[i] = .{ .name = name, .type = param_node.kind.native_parameter.type };
     }
 
@@ -183,8 +183,8 @@ const AbiParts = struct {
     sym: ?[]const u8,
 };
 
-fn parseAbiString(tree: *const ast.Tree, abi: usize) Self.Error!AbiParts {
-    const abi_node = tree.getNode(abi) orelse return error.InvalidNodeId;
+fn parseAbiString(self: *Self, abi: usize) Self.Error!AbiParts {
+    const abi_node = self.tree.getNode(abi) orelse return error.InvalidNodeId;
 
     const abi_str = switch (abi_node.kind) {
         .string_literal => |s| s,
