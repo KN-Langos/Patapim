@@ -45,3 +45,22 @@ const daysInWeek = 7;
 
 daysInWeek = 8;  // Would cause error - can't reassign const
 ```
+## Null
+`null` means "no value". A function without `return` returns `null`.
+
+```
+brr result = null;
+
+fn find(arr, x) {
+    for (v in arr) { if (v == x) { return v; } }
+    return null;
+}
+
+if (find([1, 2, 3], 5) == null) {
+    println("not found");
+}
+```
+
+- Any value can be compared with `null` using `==` and `!=`; `null` is equal only to itself.
+- `null` is falsy in conditions.
+- Using `null` in arithmetic, indexing it, accessing a member or calling it is an error, e.g. `null + 1`.

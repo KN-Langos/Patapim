@@ -35,7 +35,7 @@ pub fn evalFunctionDefinition(self: *Self, tree: *const ast.Tree, node: ast.Node
 pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const func_call = node.kind.function_call;
     const func_value = try self.evalNode(tree, func_call.target, env);
-    var result: runtime.RuntimeValue = .Void;
+    var result: runtime.RuntimeValue = .Null;
 
     switch (func_value) {
         .Function => |fun| {
@@ -108,7 +108,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
                     .IntrinsicFunction => .Function,
                     .Tuple => .Tuple,
                     .Struct => .Struct,
-                    .Void => .Unknown,
+                    .Null => .Unknown,
                 };
 
                 if (native_fn.parameters[i].type != .Unknown and native_fn.parameters[i].type != runtime_type) {

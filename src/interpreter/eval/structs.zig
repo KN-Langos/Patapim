@@ -63,7 +63,7 @@ pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node,
 
     try env.declareType(struct_name, struct_type);
 
-    return runtime.RuntimeValue.Void;
+    return runtime.RuntimeValue.Null;
 }
 
 // Evaluates a struct literal, e.g. `P { x: 1 }` or `#{ x: 1 }`.

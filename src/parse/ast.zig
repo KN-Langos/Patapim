@@ -23,6 +23,7 @@ pub const NodeKind = union(enum) {
     integer_literal: u64,
     float_literal: f64,
     boolean_literal: bool,
+    null_literal: void,
     parameter: Parameter,
     native_parameter: NativeParameter,
     code_block: []const NodeId,

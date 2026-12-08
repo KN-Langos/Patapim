@@ -37,7 +37,7 @@ pub const string_methods = std.StaticStringMap(runtime.IntrinsicFunctionValue).i
 fn arrayPush(this: ?RuntimeValue, values: []const RuntimeValue, interpreter: *Interpreter, _: Span) Error!RuntimeValue {
     var array = this.?.Array;
     for (values) |value| try array.append(try interpreter.copyValue(value));
-    return .Void;
+    return .Null;
 }
 
 // Argument types of the string methods are checked by the caller (`params`).
@@ -54,9 +54,9 @@ fn endsWith(this: ?RuntimeValue, args: []const RuntimeValue, _: *Interpreter, _:
     return .{ .Boolean = std.mem.endsWith(u8, this.?.String, args[0].String) };
 }
 
-// Index of the first occurrence, or -1 if there is none.
+// Index of the first occurrence, or `null` if there is none.
 fn indexOf(this: ?RuntimeValue, args: []const RuntimeValue, _: *Interpreter, _: Span) Error!RuntimeValue {
-    const index = std.mem.indexOf(u8, this.?.String, args[0].String) orelse return .{ .Integer = -1 };
+    const index = std.mem.indexOf(u8, this.?.String, args[0].String) orelse return .Null;
     return .{ .Integer = @intCast(index) };
 }
 
@@ -106,14 +106,14 @@ fn slice(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpre
 pub fn print(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, _: Span) Error!RuntimeValue {
     _ = this;
     try writeValues(interpreter, args, "");
-    return .Void;
+    return .Null;
 }
 
 // `println(a, b, ...)`: like `print`, followed by a newline.
 pub fn println(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, _: Span) Error!RuntimeValue {
     _ = this;
     try writeValues(interpreter, args, "\n");
-    return .Void;
+    return .Null;
 }
 
 fn writeValues(interpreter: *Interpreter, args: []const RuntimeValue, end: []const u8) Error!void {

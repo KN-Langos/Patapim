@@ -54,7 +54,7 @@ diagnostic_log: std.ArrayList(reportz.reports.Diagnostic),
 // (`error.Break`, `error.Continue`, `error.Return`) up the call stack.
 // Loops catch `Break` and `Continue`, function calls catch `Return`.
 // The returned value is stored here while `error.Return` propagates.
-return_value: runtime.RuntimeValue = .Void,
+return_value: runtime.RuntimeValue = .Null,
 // Number of loops enclosing the code being evaluated in the current function.
 // Used to reject `break` and `continue` outside of a loop.
 loop_depth: usize = 0,
@@ -196,13 +196,13 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
     return switch (node.kind) {
         .module => |module| {
             // Evaluate the module, which is the root of the AST.
-            var result: runtime.RuntimeValue = .Void;
+            var result: runtime.RuntimeValue = .Null;
             result = try self.evalNode(tree, module.body, env);
             return result;
         },
         .code_block => |code_block| {
             // Evaluate the code block, which is a sequence of statements.
-            var result: runtime.RuntimeValue = .Void;
+            var result: runtime.RuntimeValue = .Null;
             var block_env = env;
 
             var heap_env: ?*runtime.Environment = null;
@@ -217,7 +217,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
             for (code_block) |stmt_id| {
                 result = try self.evalNode(tree, stmt_id, block_env);
             }
-            return runtime.RuntimeValue.Void;
+            return runtime.RuntimeValue.Null;
         },
         .array_literal => evalArrayLiteral(self, tree, node, env),
         .indexed_access => evalIndexedAccess(self, tree, node, env),
@@ -225,6 +225,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         .integer_literal => runtime.RuntimeValue{ .Integer = @intCast(node.kind.integer_literal) },
         .float_literal => runtime.RuntimeValue{ .Float = node.kind.float_literal },
         .boolean_literal => runtime.RuntimeValue{ .Boolean = node.kind.boolean_literal },
+        .null_literal => .Null,
         .string_literal => runtime.RuntimeValue{ .String = node.kind.string_literal },
         .identifier => |identifier| {
             const value = lookup(env, identifier) orelse return self.report(.identifier_not_found, node.span, .{identifier});
@@ -283,7 +284,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
             self.return_value = if (returnStmt.value) |value_id|
                 try self.evalNode(tree, value_id, env)
             else
-                .Void;
+                .Null;
             return error.Return;
         },
         .inline_conditional => return try self.evalInlineConditional(tree, node, env),

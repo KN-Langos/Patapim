@@ -36,7 +36,7 @@ pub const RuntimeValue = union(enum) {
     String: []const u8,
     Array: std.ArrayList(RuntimeValue),
     Tuple: []const RuntimeValue,
-    Void: void,
+    Null: void,
 };
 ```
 

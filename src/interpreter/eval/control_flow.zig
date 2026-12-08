@@ -24,8 +24,8 @@ pub fn evalConditional(self: *Self, tree: *const ast.Tree, node: ast.Node, env: 
         return try self.evalNode(tree, conditional.else_conditional.?, env);
     }
 
-    // If there is no 'else if' or 'else' block, return Void.
-    return runtime.RuntimeValue.Void;
+    // If there is no 'else if' or 'else' block, return null.
+    return runtime.RuntimeValue.Null;
 }
 
 pub fn evalInlineConditional(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
@@ -63,7 +63,7 @@ pub fn evalLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtim
     const loop = node.kind.loop;
 
     while (try evalLoopBody(self, tree, loop.body, env)) {}
-    return .Void;
+    return .Null;
 }
 
 pub fn evalWhile(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
@@ -72,7 +72,7 @@ pub fn evalWhile(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runti
     while (Self.isTruthy(try self.evalNode(tree, while_loop.condition, env))) {
         if (!try evalLoopBody(self, tree, while_loop.body, env)) break;
     }
-    return .Void;
+    return .Null;
 }
 
 pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
@@ -102,7 +102,7 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
             if (!try evalLoopBody(self, tree, for_loop.body, loop_env)) break;
         }
 
-        return .Void;
+        return .Null;
     }
 
     // If the iterable is not a range, it must be an array or a string.
@@ -126,5 +126,5 @@ pub fn evalForLoop(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *run
         else => return self.report(.invalid_for_iterable, iterable.span, .{@tagName(iterable_value)}),
     }
 
-    return .Void;
+    return .Null;
 }
