@@ -805,10 +805,20 @@ pub fn parseAtom(self: *Self) !usize {
             .span = token.span,
             .kind = .{ .float_literal = token.literal.float },
         }),
-        .STRING_LITERAL => try self.tree.addNode(.{
-            .span = token.span,
-            .kind = .{ .string_literal = token.literal.string },
-        }),
+        .STRING_LITERAL => {
+            try self.pushSpan();
+            defer _ = self.popSpan();
+
+            const string = try self.tree.addNode(.{
+                .span = token.span,
+                .kind = .{ .string_literal = token.literal.string },
+            });
+
+            // String methods and indexing on a literal, e.g. `"a,b".split(",")`.
+            const next = try self.peek();
+            if (next.type == .DOT or next.type == .LEFT_SQUARE) return try self.parsePostfix(string);
+            return string;
+        },
         .KW_TRUE, .KW_FALSE => try self.tree.addNode(.{
             .span = token.span,
             .kind = .{ .boolean_literal = token.type == .KW_TRUE },

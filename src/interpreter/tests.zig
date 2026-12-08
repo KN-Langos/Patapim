@@ -134,6 +134,25 @@ const test_cases = [_]TestCase{
     // Scopes that nothing captured are still freed (checked by the leak-detecting test allocator).
     .{ .src = "fn sq(x) { return x * x; } brr s = 0; for (i in 0..1000) { if (true) { s += sq(i); } }", .expect = &.{.{ "s", "332833500" }} },
 
+    // Strings (#134). Lengths and indexes count bytes.
+    .{ .src = "brr s = \"hello\"; brr n = s.len; brr c = s[1]; brr l = \"\".len; brr u = \"zó\".len;", .expect = &.{ .{ "n", "5" }, .{ "c", "e" }, .{ "l", "0" }, .{ "u", "3" } } },
+    .{ .src = "brr s = \"hello\"; brr a = s.contains(\"ell\"); brr b = s.contains(\"x\"); brr c = s.startsWith(\"he\"); brr d = s.endsWith(\"lo\"); brr e = s.endsWith(\"he\");", .expect = &.{ .{ "a", "true" }, .{ "b", "false" }, .{ "c", "true" }, .{ "d", "true" }, .{ "e", "false" } } },
+    .{ .src = "brr s = \"hello\"; brr a = s.indexOf(\"l\"); brr b = s.indexOf(\"x\"); brr c = s.slice(1, 3); brr d = s.slice(0, 0); brr e = s.slice(2, 5);", .expect = &.{ .{ "a", "2" }, .{ "b", "-1" }, .{ "c", "el" }, .{ "d", "" }, .{ "e", "llo" } } },
+    .{ .src = "brr a = \"a,b,,c\".split(\",\"); brr b = \"abc\".split(\"\"); brr c = \"abc\".split(\"x\"); brr n = a.len;", .expect = &.{ .{ "a", "[a,b,,c]" }, .{ "b", "[a,b,c]" }, .{ "c", "[abc]" }, .{ "n", "4" } } },
+    .{ .src = "brr a = \"  hi \n\".trim(); brr b = \"MiXeD 1\".toUpper(); brr c = \"MiXeD 1\".toLower();", .expect = &.{ .{ "a", "hi" }, .{ "b", "MIXED 1" }, .{ "c", "mixed 1" } } },
+    .{ .src = "brr s = \"  Hello, Patapim  \"; brr parts = s.trim().split(\", \"); brr p = parts[1].toUpper(); brr n = s.len;", .expect = &.{ .{ "p", "PATAPIM" }, .{ "n", "18" } } },
+    // Methods keep their own string, also when another string is used in the arguments.
+    .{ .src = "brr a = \"abc\"; brr b = \"b\"; brr r = a.contains(b.toUpper().toLower());", .expect = &.{.{ "r", "true" }} },
+    .{ .src = "brr s = \"abc\"; brr c = s[3];", .diagnostic = .index_out_of_bounds },
+    .{ .src = "brr s = \"abc\"; brr c = s[-1];", .diagnostic = .index_out_of_bounds },
+    .{ .src = "brr s = \"abc\"; s[0] = \"x\";", .diagnostic = .string_immutable },
+    .{ .src = "brr s = \"abc\".slice(2, 1);", .diagnostic = .slice_out_of_bounds },
+    .{ .src = "brr s = \"abc\".slice(0, 4);", .diagnostic = .slice_out_of_bounds },
+    .{ .src = "brr s = \"abc\".contains(1);", .diagnostic = .argument_type_mismatch },
+    .{ .src = "brr s = \"abc\".contains();", .diagnostic = .argument_count_mismatch },
+    .{ .src = "brr s = \"abc\".trim(1);", .diagnostic = .argument_count_mismatch },
+    .{ .src = "brr s = \"abc\".nope();", .diagnostic = .member_access_on_non_struct },
+
     // Tuples.
     .{ .src = "brr t = (1, \"two\", 3); brr x = t.1;", .expect = &.{ .{ "t", "(1, two, 3)" }, .{ "x", "two" } } },
 
@@ -181,8 +200,8 @@ const test_cases = [_]TestCase{
     .{ .src = "brr x = !1;", .diagnostic = .invalid_unary_operand },
     .{ .src = "brr x = -true;", .diagnostic = .invalid_unary_operand },
 
-    // Indexing values that aren't arrays (#102).
-    .{ .src = "brr s = \"abc\"; brr c = s[0];", .diagnostic = .not_indexable },
+    // Indexing values that aren't arrays or strings (#102).
+    .{ .src = "brr t = true; brr c = t[0];", .diagnostic = .not_indexable },
     .{ .src = "brr n = 1; n[0] = 2;", .diagnostic = .not_indexable },
 
     // Function calls check the number of arguments (#103).

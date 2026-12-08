@@ -73,8 +73,17 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
                 args[i] = arg;
             }
 
-            const this: ?runtime.RuntimeValue = if (fun.this) |array| .{ .Array = array } else null;
-            result = try fun.ptr(this, args, self);
+            if (fun.params) |params| {
+                if (params.len != args.len) {
+                    return self.report(.argument_count_mismatch, node.span, .{ params.len, args.len });
+                }
+                for (params, args, 1..) |param, arg, number| if (param != arg) {
+                    return self.report(.argument_type_mismatch, node.span, .{ number, @tagName(param), @tagName(arg) });
+                };
+            }
+
+            const this: ?runtime.RuntimeValue = if (fun.this) |receiver| receiver.value() else null;
+            result = try fun.ptr(this, args, self, node.span);
         },
 
         .NativeFunction => |native_fn| {
