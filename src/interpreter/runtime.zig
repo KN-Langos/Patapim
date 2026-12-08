@@ -120,6 +120,7 @@ pub const FunctionValue = struct {
     parameters: [][]const u8, // The parameters of the function.
     body_id: usize, // The function body node.
     environment: *Environment, // The environment in which the function was defined.
+    tree: *const ast.Tree, // The tree (file) the function body is in.
     // For a method looked up on a struct or enum variant (`p.get`): the value it is called on.
     this: ?This = null,
     // Whether the method may change `this`. False when the struct is reached from a `const`.

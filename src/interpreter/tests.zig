@@ -247,7 +247,7 @@ fn runTestCase(comptime case: TestCase) !void {
     defer parser.deinit(true);
     const module = try parser.parseWholeSource();
 
-    var interpreter = try Interpreter.init(alloc, &parser.tree, "test");
+    var interpreter = try Interpreter.init(alloc, &parser.tree);
     defer interpreter.deinit();
 
     var output = std.ArrayList(u8).init(alloc);
@@ -299,4 +299,38 @@ test "Interpreter regression cases" {
         };
     }
     try std.testing.expectEqual(0, failed);
+}
+
+test "Functions run and report diagnostics in the file they were defined in" {
+    const alloc = std.testing.allocator;
+
+    const source_a = "fn ok() { return 1; } fn fail(x) { return x / 0; }";
+    var lexer_a: Lexer = .{ .source = source_a, .source_id = "a.brr" };
+    var parser_a = Parser.init(alloc, &lexer_a);
+    defer parser_a.deinit(true);
+    const root_a = try parser_a.parseWholeSource();
+
+    var interpreter = try Interpreter.init(alloc, &parser_a.tree);
+    defer interpreter.deinit();
+    try interpreter.interpret(root_a);
+
+    // b.brr calls functions defined in a.brr.
+    const sources_b = [_][]const u8{ "brr r = fail(1);", "brr r = ok(); brr z = r / 0;" };
+    const expected = [_]struct { []const u8, []const u8, []const u8 }{
+        .{ "a.brr", source_a, "x / 0" }, // The error inside `fail` is in a.brr,
+        .{ "b.brr", sources_b[1], "r / 0" }, // and after `ok` returns, b.brr is current again.
+    };
+    for (sources_b, expected) |source_b, want| {
+        var lexer_b: Lexer = .{ .source = source_b, .source_id = "b.brr" };
+        var parser_b = Parser.init(alloc, &lexer_b);
+        defer parser_b.deinit(true);
+        const root_b = try parser_b.parseWholeSource();
+
+        interpreter.tree = &parser_b.tree;
+        try std.testing.expectError(error.DivisionByZero, interpreter.interpret(root_b));
+
+        const diagnostic = interpreter.diagnostic_log.getLast();
+        try std.testing.expectEqualStrings(want[0], diagnostic.source_id);
+        try std.testing.expectEqual(std.mem.indexOf(u8, want[1], want[2]).?, diagnostic.labels[0].span.start);
+    }
 }

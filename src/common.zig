@@ -25,6 +25,8 @@ pub fn Tree(comptime Node: type) type {
     return struct {
         arena: std.heap.ArenaAllocator,
         nodes: std.ArrayList(Node),
+        // The file the tree was parsed from, used in diagnostics.
+        source_id: []const u8 = "internal",
 
         const Self = @This();
         pub fn init(alloc: std.mem.Allocator) Self {

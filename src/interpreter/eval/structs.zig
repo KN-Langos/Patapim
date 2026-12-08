@@ -47,6 +47,7 @@ pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node,
             .parameters = param_names,
             .body_id = decl_node.body,
             .environment = struct_env,
+            .tree = self.tree,
         };
 
         try functions.put(func_name, function_value);
@@ -97,6 +98,7 @@ pub fn evalEnumDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node, e
             .parameters = param_names,
             .body_id = function_def.body,
             .environment = enum_env,
+            .tree = self.tree,
         });
     }
 
