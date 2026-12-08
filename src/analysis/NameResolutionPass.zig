@@ -7,6 +7,7 @@ const reportz = @import("reportz");
 const common = @import("../common.zig");
 const ast = @import("../parse/ast.zig");
 const visitor = @import("../visitor.zig");
+const builtins = @import("../interpreter/intrinsics.zig").builtins;
 const Metadata = @import("Metadata.zig");
 
 pub const NameResolutionError = error{
@@ -145,6 +146,8 @@ pub fn visitVariableRef(self: *Self, tree: *const ast.Tree, span: common.Span, i
             self.current_nodeid,
             found,
         });
+    } else if (builtins.has(var_name)) {
+        // Built-in functions are resolved by the interpreter.
     } else {
         const node_span = tree.getNodeUnsafe(ident).span;
         return self.reportError(

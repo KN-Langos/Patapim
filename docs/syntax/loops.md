@@ -42,7 +42,7 @@ while (condition) {
 ```
 brr i = 0;
 while (i < 5) {
-    print(i);
+    println(i);
     i += 1;
 }
 ```
@@ -84,7 +84,7 @@ for (i in start..end) {
 **Example:**
 ```
 for (i in 0..4) {
-    print(i * 2);  // 0, 2, 4, 6
+    println(i * 2);  // 0, 2, 4, 6
 }
 ```
 
@@ -113,6 +113,6 @@ while (true) {
 ```
 for (num in 1..10) {
     if (num % 2 == 0) continue;
-    print(num);  // Only odd numbers
+    println(num);  // Only odd numbers
 }
 ```

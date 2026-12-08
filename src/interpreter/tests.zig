@@ -1,6 +1,7 @@
 //! Interpreter regression tests.
 //! Each case runs a snippet and checks globals by their `toString()` output,
-//! or checks the returned error (and diagnostic code, if any).
+//! or checks the returned error (and diagnostic code, if any),
+//! or checks what the program printed.
 //! When fixing an interpreter bug, add a case for it here.
 
 const std = @import("std");
@@ -14,9 +15,18 @@ const TestCase = struct {
     expect: []const [2][]const u8 = &.{}, // { global name, expected toString() }
     err: ?Interpreter.Error = null,
     code: ?[]const u8 = null, // Expected diagnostic code when `err` is set.
+    output: ?[]const u8 = null, // Expected output of `print` / `println`.
 };
 
 const test_cases = [_]TestCase{
+    // Built-in functions.
+    .{ .src = "println(\"Hello\", 42, true); print(\"a\"); print(\"b\"); println();", .output = "Hello 42 true\nab\n" },
+    .{ .src = "println(1.5, 0.25 + 0.25, [1, 2], (1, \"x\"));", .output = "1.5 0.5 [1,2] (1, x)\n" },
+    .{ .src = "for (i in 0..3) { println(i); }", .output = "0\n1\n2\n" },
+    .{ .src = "brr p = println; p(\"via variable\");", .output = "via variable\n" },
+    // User definitions shadow built-ins.
+    .{ .src = "brr called = false; fn print(x) { called = true; } print(1);", .expect = &.{.{ "called", "true" }}, .output = "" },
+
     // Arithmetic and operators.
     .{ .src = "brr a = 2 + 3 * 4; brr b = (2 + 3) * 4; brr c = 7 / 2; brr d = 7 % 3; brr e = 10 - 2 - 3;", .expect = &.{ .{ "a", "14" }, .{ "b", "20" }, .{ "c", "3" }, .{ "d", "1" }, .{ "e", "5" } } },
     // Floats compared in-language, as float formatting is not final (#117).
@@ -111,6 +121,11 @@ fn runTestCase(case: TestCase) !void {
     var interpreter = try Interpreter.init(alloc, &parser.tree, "test");
     defer interpreter.deinit();
 
+    var output = std.ArrayList(u8).init(alloc);
+    defer output.deinit();
+    const output_writer = output.writer();
+    interpreter.output = output_writer.any();
+
     interpreter.interpret(module) catch |err| {
         const expected = case.err orelse return err;
         try std.testing.expectEqual(expected, err);
@@ -125,6 +140,11 @@ fn runTestCase(case: TestCase) !void {
         std.debug.print("expected error {s}, but program succeeded\n", .{@errorName(expected)});
         return error.TestExpectedError;
     }
+
+    if (case.output) |expected| std.testing.expectEqualStrings(expected, output.items) catch |err| {
+        std.debug.print("program output\n", .{});
+        return err;
+    };
 
     for (case.expect) |pair| {
         const value = interpreter.global_env.get(pair[0]) orelse {

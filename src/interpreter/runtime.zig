@@ -33,7 +33,7 @@ pub const RuntimeValue = union(enum) {
     pub fn toString(self: RuntimeValue, allocator: std.mem.Allocator) ![]u8 {
         return switch (self) {
             .Integer => |i| std.fmt.allocPrint(allocator, "{}", .{i}),
-            .Float => |f| std.fmt.allocPrint(allocator, "{}", .{f}),
+            .Float => |f| std.fmt.allocPrint(allocator, "{d}", .{f}),
             .Boolean => |b| std.fmt.allocPrint(allocator, "{}", .{b}),
             .String => |s| allocator.dupe(u8, s),
             .Array => |array| {
@@ -128,7 +128,7 @@ pub const NativeFunctionValue = struct {
 };
 
 pub const IntrinsicFunctionValue = struct {
-    ptr: *const fn (?RuntimeValue, []const RuntimeValue, *Environment) Interpreter.Error!RuntimeValue,
+    ptr: *const fn (?RuntimeValue, []const RuntimeValue, *Interpreter) Interpreter.Error!RuntimeValue,
 };
 
 pub const StructValue = struct {

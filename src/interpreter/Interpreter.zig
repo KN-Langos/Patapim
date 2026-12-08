@@ -33,6 +33,8 @@ return_value: runtime.RuntimeValue = .Void,
 // Number of loops enclosing the code being evaluated in the current function.
 // Used to reject `break` and `continue` outside of a loop.
 loop_depth: usize = 0,
+// Where `print` and `println` write. Null means stdout.
+output: ?std.io.AnyWriter = null,
 
 pub const Self = @This();
 const LOG = std.log.scoped(.interpreter);
@@ -65,6 +67,13 @@ pub fn deinit(self: *Self) void {
     for (self.captured_envs.items) |env| self.destroyEnv(env);
     self.captured_envs.deinit();
     self.mem_alloc_arena.deinit();
+}
+
+// Looks a name up in the scope chain, then among the built-in functions.
+fn lookup(env: *const runtime.Environment, name: []const u8) ?runtime.RuntimeValue {
+    if (env.get(name)) |value| return value;
+    if (intrinsics.builtins.get(name)) |builtin| return .{ .IntrinsicFunction = builtin };
+    return null;
 }
 
 // Creates a new scope. Pair it with `releaseEnv` when the scope ends.
@@ -126,6 +135,7 @@ pub const Error = error{
     IndexNotAnInteger,
     NativeFunctionLoadError,
     InvalidTypeForRange,
+    OutputError,
     // Control flow, see `return_value`.
     Break,
     Continue,
@@ -302,7 +312,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         .boolean_literal => runtime.RuntimeValue{ .Boolean = node.kind.boolean_literal },
         .string_literal => runtime.RuntimeValue{ .String = node.kind.string_literal },
         .identifier => |identifier| {
-            const value = env.get(identifier) orelse return self.reportError(
+            const value = lookup(env, identifier) orelse return self.reportError(
                 "I002",
                 "Identifier '{s}' not found in the current environment.",
                 .{identifier},
@@ -333,7 +343,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
             const name = try self.getIdentifierName(tree, variable_ref);
 
             // Evaluate the variable reference.
-            const value = env.get(name) orelse return self.reportError(
+            const value = lookup(env, name) orelse return self.reportError(
                 "I009",
                 "Identifier '{s}' not found in the current environment.",
                 .{name},
@@ -1087,7 +1097,7 @@ pub fn evalFunctionCall(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
                 args[i] = arg;
             }
 
-            result = try fun.ptr(env.this_context, args, env);
+            result = try fun.ptr(env.this_context, args, self);
         },
 
         .NativeFunction => |native_fn| {

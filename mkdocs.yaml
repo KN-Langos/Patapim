@@ -5,6 +5,7 @@ nav:
   - Overview: index.md
   - Syntax:
       - Arrays: syntax/arrays.md
+      - Built-in Functions: syntax/builtins.md
       - Closures: syntax/closures.md
       - Comments: syntax/comments.md
       - Conditionals: syntax/conditionals.md
