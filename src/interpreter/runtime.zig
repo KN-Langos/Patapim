@@ -17,7 +17,7 @@ pub const Error = error{
 // They are designed to be flexible and can represent integers, floats, booleans, and strings.
 // The type of a runtime value. Declared separately so types inside `RuntimeValue`
 // (like `IntrinsicFunctionValue.params`) can refer to it.
-pub const ValueType = enum { Integer, Float, Boolean, String, Array, Tuple, Null, Function, NativeFunction, IntrinsicFunction, Struct };
+pub const ValueType = enum { Integer, Float, Boolean, String, Array, Tuple, Null, Function, NativeFunction, IntrinsicFunction, Struct, Enum, EnumVariant };
 
 pub const RuntimeValue = union(ValueType) {
     Integer: i64,
@@ -32,6 +32,8 @@ pub const RuntimeValue = union(ValueType) {
     NativeFunction: NativeFunctionValue,
     IntrinsicFunction: IntrinsicFunctionValue,
     Struct: StructValue,
+    Enum: *const EnumType, // The enum itself, e.g. `Color` in `Color.RED`.
+    EnumVariant: EnumVariantValue,
 
     // Converts the RuntimeValue to a string representation.
     // This is useful for debugging or displaying values.
@@ -77,6 +79,8 @@ pub const RuntimeValue = union(ValueType) {
             .Function => std.fmt.allocPrint(allocator, "Function with body id {}", .{self.Function.body_id}),
             .NativeFunction => std.fmt.allocPrint(allocator, "Native function: {s} from library.", .{self.NativeFunction.name}),
             .IntrinsicFunction => |ptr| std.fmt.allocPrint(allocator, "Intrinsic function at {*}", .{ptr.ptr}),
+            .Enum => |enum_type| std.fmt.allocPrint(allocator, "enum {s}", .{enum_type.name}),
+            .EnumVariant => |variant| std.fmt.allocPrint(allocator, "{s}.{s}", .{ variant.type.name, variant.name() }),
             .Struct => |struct_value| {
                 var string = std.ArrayList(u8).init(allocator);
                 defer string.deinit();
@@ -116,8 +120,8 @@ pub const FunctionValue = struct {
     parameters: [][]const u8, // The parameters of the function.
     body_id: usize, // The function body node.
     environment: *Environment, // The environment in which the function was defined.
-    // For a method looked up on a struct (`p.get`): the struct it is called on.
-    this: ?StructValue = null,
+    // For a method looked up on a struct or enum variant (`p.get`): the value it is called on.
+    this: ?This = null,
     // Whether the method may change `this`. False when the struct is reached from a `const`.
     this_mutable: bool = true,
 };
@@ -175,6 +179,42 @@ pub const VariableBinding = struct {
 };
 
 // StructType represents a structure type in the runtime.
+// The value a struct or enum method is called on.
+pub const This = union(enum) {
+    @"struct": StructValue,
+    variant: EnumVariantValue,
+
+    pub fn value(self: This) RuntimeValue {
+        return switch (self) {
+            .@"struct" => |struct_value| .{ .Struct = struct_value },
+            .variant => |variant| .{ .EnumVariant = variant },
+        };
+    }
+};
+
+pub const EnumType = struct {
+    name: []const u8,
+    variants: []const []const u8,
+    methods: std.StringHashMap(FunctionValue),
+
+    pub fn variantIndex(self: *const EnumType, name: []const u8) ?usize {
+        for (self.variants, 0..) |variant, i| {
+            if (std.mem.eql(u8, variant, name)) return i;
+        }
+        return null;
+    }
+};
+
+// One variant of an enum, e.g. `Color.RED`.
+pub const EnumVariantValue = struct {
+    type: *const EnumType,
+    index: usize,
+
+    pub fn name(self: EnumVariantValue) []const u8 {
+        return self.type.variants[self.index];
+    }
+};
+
 pub const StructType = struct {
     name: []const u8, // The name of the structure.
     fields: [][]const u8, // The fields of the structure, represented as a list of field names.

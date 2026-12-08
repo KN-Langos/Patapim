@@ -26,6 +26,7 @@ pub const evalFunctionDefinition = functions.evalFunctionDefinition;
 pub const evalFunctionCall = functions.evalFunctionCall;
 pub const evalNativeFunctionDeclaration = functions.evalNativeFunctionDeclaration;
 pub const evalStructDeclaration = structs.evalStructDeclaration;
+pub const evalEnumDeclaration = structs.evalEnumDeclaration;
 pub const evalStructLiteral = structs.evalStructLiteral;
 pub const evalMemberAccess = structs.evalMemberAccess;
 pub const evalArrayLiteral = collections.evalArrayLiteral;
@@ -289,6 +290,7 @@ pub fn evalNode(self: *Self, tree: *const ast.Tree, node_id: usize, env: *runtim
         },
         .inline_conditional => return try self.evalInlineConditional(tree, node, env),
         .struct_decl => return try self.evalStructDeclaration(tree, node, env),
+        .enum_decl => self.evalEnumDeclaration(tree, node, env),
         .struct_literal => self.evalStructLiteral(tree, node, env),
         else => {
             LOG.warn("Unsupported node type: {s}", .{@tagName(node.kind)});

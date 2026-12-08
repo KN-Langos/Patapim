@@ -1,4 +1,4 @@
-//! Struct declarations, literals and member access.
+//! Struct and enum declarations, struct literals and member access.
 
 const std = @import("std");
 
@@ -64,6 +64,51 @@ pub fn evalStructDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node,
     try env.declareType(struct_name, struct_type);
 
     return runtime.RuntimeValue.Null;
+}
+
+// Evaluates an enum declaration. The enum is defined as a constant, so `Color.RED` finds it.
+pub fn evalEnumDeclaration(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const enum_decl = node.kind.enum_decl;
+    const alloc = self.mem_alloc_arena.allocator();
+
+    const variants = try alloc.alloc([]const u8, enum_decl.variants.len);
+    for (enum_decl.variants, 0..) |variant_id, i| {
+        variants[i] = try self.getIdentifierName(tree, variant_id);
+    }
+
+    // Methods keep this environment (and the scope the enum is declared in) alive.
+    const enum_env = try self.newEnv(env);
+    try self.markCaptured(enum_env);
+    var methods = std.StringHashMap(runtime.FunctionValue).init(alloc);
+    for (enum_decl.decls) |decl_id| {
+        const decl = try self.getNode(tree, decl_id, node.span);
+        const function_def = switch (decl.kind) {
+            .function_def => |function_def| function_def,
+            else => return self.report(.unsupported_node, decl.span, .{@tagName(decl.kind)}),
+        };
+
+        const param_names = try alloc.alloc([]const u8, function_def.parameters.len);
+        for (function_def.parameters, 0..) |param, i| {
+            const param_node = try self.getNode(tree, param, decl.span);
+            param_names[i] = try self.getIdentifierName(tree, param_node.kind.parameter.name);
+        }
+
+        try methods.put(try self.getIdentifierName(tree, function_def.name), .{
+            .parameters = param_names,
+            .body_id = function_def.body,
+            .environment = enum_env,
+        });
+    }
+
+    const enum_type = try alloc.create(runtime.EnumType);
+    enum_type.* = .{
+        .name = try self.getIdentifierName(tree, enum_decl.name),
+        .variants = variants,
+        .methods = methods,
+    };
+
+    try env.define(enum_type.name, .{ .Enum = enum_type }, false);
+    return .Null;
 }
 
 // Evaluates a struct literal, e.g. `P { x: 1 }` or `#{ x: 1 }`.
@@ -137,13 +182,30 @@ pub fn evalMemberAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
             if (struct_type.methods.get(member.kind.identifier)) |method| {
                 // Bind the method to this struct. It may change it unless it is reached from a `const`.
                 var bound = method;
-                bound.this = target.Struct;
+                bound.this = .{ .@"struct" = target.Struct };
                 if (try self.rootBinding(tree, member_access.target, env)) |root| bound.this_mutable = root.binding.is_mutable;
                 return .{ .Function = bound };
             }
         }
 
         return self.report(.unknown_field_or_method, node.span, .{ member.kind.identifier, target.Struct.typeName() });
+    }
+
+    if (target == .Enum) {
+        const enum_type = target.Enum;
+        const index = enum_type.variantIndex(member.kind.identifier) orelse
+            return self.report(.unknown_enum_variant, node.span, .{ enum_type.name, member.kind.identifier });
+        return .{ .EnumVariant = .{ .type = enum_type, .index = index } };
+    }
+    if (target == .EnumVariant) {
+        const variant = target.EnumVariant;
+        if (variant.type.methods.get(member.kind.identifier)) |method| {
+            // Bind the method to this variant.
+            var bound = method;
+            bound.this = .{ .variant = variant };
+            return .{ .Function = bound };
+        }
+        return self.report(.unknown_field_or_method, node.span, .{ member.kind.identifier, variant.type.name });
     }
 
     const member_name = if (member.kind == .identifier) member.kind.identifier else "member";
