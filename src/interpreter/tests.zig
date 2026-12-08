@@ -31,6 +31,9 @@ const test_cases = [_]TestCase{
     .{ .src = "brr a = 2 + 3 * 4; brr b = (2 + 3) * 4; brr c = 7 / 2; brr d = 7 % 3; brr e = 10 - 2 - 3;", .expect = &.{ .{ "a", "14" }, .{ "b", "20" }, .{ "c", "3" }, .{ "d", "1" }, .{ "e", "5" } } },
     // Floats compared in-language, as float formatting is not final (#117).
     .{ .src = "brr a = 1 + 0.5 == 1.5; brr b = 2 * 1.5 == 3;", .expect = &.{ .{ "a", "true" }, .{ "b", "true" } } },
+    // Division with a float operand doesn't truncate (#104); integer division still does.
+    .{ .src = "brr a = 7.0 / 2.0; brr b = 7 / 2.0; brr c = 7.0 / 2; brr d = -7 / 2;", .expect = &.{ .{ "a", "3.5" }, .{ "b", "3.5" }, .{ "c", "3.5" }, .{ "d", "-3" } } },
+    .{ .src = "brr a = 1.0 / 0.0;", .err = error.DivisionByZero },
     .{ .src = "brr a = 6 & 3; brr b = 6 | 3; brr c = 6 ^ 3; brr d = 1 << 4; brr e = 32 >> 2; brr f = ~0;", .expect = &.{ .{ "a", "2" }, .{ "b", "7" }, .{ "c", "5" }, .{ "d", "16" }, .{ "e", "8" }, .{ "f", "-1" } } },
     .{ .src = "brr a = 1 < 2 and 2 >= 2; brr b = !(1 == 1) or false; brr c = 1 != 2 && 3 <= 2;", .expect = &.{ .{ "a", "true" }, .{ "b", "false" }, .{ "c", "false" } } },
     .{ .src = "brr a = 1; a += 4; a *= 3; a -= 1; a /= 2; a %= 4;", .expect = &.{.{ "a", "3" }} },

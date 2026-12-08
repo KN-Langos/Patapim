@@ -679,12 +679,12 @@ pub fn evalBinaryExpr(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
             switch (left_value) {
                 .Integer => |li| switch (right_value) {
                     .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Integer = @divTrunc(li, ri) },
-                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = @divTrunc(@as(f64, @floatFromInt(li)), rf) },
+                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = @as(f64, @floatFromInt(li)) / rf },
                     else => return error.InvalidTypeForBinaryOperation,
                 },
                 .Float => |lf| switch (right_value) {
-                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Float = @divTrunc(lf, @as(f64, @floatFromInt(ri))) },
-                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = @divTrunc(lf, rf) },
+                    .Integer => |ri| if (ri == 0) return error.DivisionByZero else break :blk .{ .Float = lf / @as(f64, @floatFromInt(ri)) },
+                    .Float => |rf| if (rf == 0.0) return error.DivisionByZero else break :blk .{ .Float = lf / rf },
                     else => return error.InvalidTypeForBinaryOperation,
                 },
                 else => return error.InvalidTypeForBinaryOperation,
