@@ -133,11 +133,11 @@ pub fn evalNativeFunctionDeclaration(self: *Self, tree: *const ast.Tree, node: a
 
     // Evaluate the native function declaration.
     const func_name = try self.getIdentifierName(tree, native_function_decl.name);
-    const parsed_abi = try parseAbiString(tree, native_function_decl.abi.?);
-
-    var library = try std.DynLib.open(parsed_abi.lib);
+    const abi = native_function_decl.abi orelse return self.report(.missing_native_library, node.span, .{ func_name, func_name });
+    const parsed_abi = try parseAbiString(tree, abi);
 
     const symbol_name = if (parsed_abi.sym) |sym| sym else func_name;
+    var library = std.DynLib.open(parsed_abi.lib) catch return self.report(.native_function_load_failed, node.span, .{ symbol_name, parsed_abi.lib });
 
     const symbol_name_with_null = try std.mem.concat(self.allocator, u8, &[_][]const u8{ symbol_name, "\x00" });
     defer self.allocator.free(symbol_name_with_null);
