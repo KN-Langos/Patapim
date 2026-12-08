@@ -49,6 +49,9 @@ pub fn build(b: *std.Build) void {
         .name = "Patapim",
         .root_module = exe_mod,
     });
+    // Every Patapim call nests several interpreter calls on the native stack.
+    // The interpreter's call depth limit (`max_call_depth`) must fit in this.
+    exe.stack_size = 256 * 1024 * 1024;
 
     b.installArtifact(exe);
 

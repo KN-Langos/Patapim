@@ -10,8 +10,11 @@ const runtime = @import("../runtime.zig");
 // The caller keeps `env` alive.
 pub fn makeFunctionValue(self: *Self, parameters: []const usize, body: usize, env: *runtime.Environment) Self.Error!runtime.FunctionValue {
     const param_names = try self.mem_alloc_arena.allocator().alloc([]const u8, parameters.len);
-    for (parameters, param_names) |param, *name| {
+    for (parameters, param_names, 0..) |param, *name, i| {
         name.* = try self.getIdentifierName(self.tree.getNodeUnsafe(param).kind.parameter.name);
+        for (param_names[0..i]) |previous| {
+            if (std.mem.eql(u8, previous, name.*)) return self.report(.already_declared, self.tree.getNodeUnsafe(param).span, .{name.*});
+        }
     }
     return .{
         .parameters = param_names,
@@ -39,7 +42,7 @@ pub fn evalFunctionDefinition(self: *Self, node: ast.Node, env: *runtime.Environ
     const function_value = try makeFunctionValue(self, function_def.parameters, function_def.body, env);
 
     // Define the function in the environment.
-    try env.define(func_name, .{ .Function = function_value }, true);
+    try self.define(env, func_name, .{ .Function = function_value }, true, self.tree.getNodeUnsafe(function_def.name).span);
     return .{ .Function = function_value };
 }
 
@@ -53,6 +56,10 @@ pub fn evalFunctionCall(self: *Self, node: ast.Node, env: *runtime.Environment) 
             if (fun.parameters.len != func_call.arguments.len) {
                 return self.report(.argument_count_mismatch, node.span, .{ fun.parameters.len, func_call.arguments.len });
             }
+
+            if (self.call_depth >= self.max_call_depth) return self.report(.call_depth_exceeded, node.span, .{self.max_call_depth});
+            self.call_depth += 1;
+            defer self.call_depth -= 1;
 
             const func_env = try self.newEnv(fun.environment);
             defer self.releaseEnv(func_env);
@@ -174,7 +181,7 @@ pub fn evalNativeFunctionDeclaration(self: *Self, node: ast.Node, env: *runtime.
         .fn_ptr = fn_ptr,
     };
 
-    try env.define(func_name, .{ .NativeFunction = native_function_value }, false);
+    try self.define(env, func_name, .{ .NativeFunction = native_function_value }, false, node.span);
     return .{ .NativeFunction = native_function_value };
 }
 

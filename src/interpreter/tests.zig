@@ -19,6 +19,8 @@ const TestCase = struct {
     // Expected error, for errors that don't report a diagnostic (yet).
     err: ?Interpreter.Error = null,
     output: ?[]const u8 = null, // Expected output of `print` / `println`.
+    // Call depth limit, lowered for recursion tests: the test binary has a small native stack.
+    max_call_depth: ?usize = null,
 };
 
 const test_cases = [_]TestCase{
@@ -281,6 +283,33 @@ const test_cases = [_]TestCase{
     .{ .src = "brr t = true; brr c = t[0];", .diagnostic = .not_indexable },
     .{ .src = "brr n = 1; n[0] = 2;", .diagnostic = .not_indexable },
 
+    // Assigning to a constant and redeclaring a name in the same scope are reported (#173).
+    .{ .src = "const k = 1; k = 2;", .diagnostic = .assign_to_immutable },
+    .{ .src = "const k = 1; k += 2;", .diagnostic = .assign_to_immutable },
+    .{ .src = "const k = 1; k++;", .diagnostic = .assign_to_immutable },
+    .{ .src = "const k = 1; fn f() { k = 2; } f();", .diagnostic = .assign_to_immutable },
+    .{ .src = "brr x = 1; brr x = 2;", .diagnostic = .already_declared },
+    .{ .src = "brr x = 1; const x = 2;", .diagnostic = .already_declared },
+    .{ .src = "fn g() { } fn g() { }", .diagnostic = .already_declared },
+    .{ .src = "fn g(a, a) { return a; }", .diagnostic = .already_declared },
+    .{ .src = "brr f = (a, a) -> { return a; };", .diagnostic = .already_declared },
+    .{ .src = "struct P { x, } struct P { y, }", .diagnostic = .already_declared },
+    .{ .src = "enum E { A, } enum E { B, }", .diagnostic = .already_declared },
+    // Shadowing in an inner scope is allowed.
+    .{ .src = "brr x = 1; brr y = 0; if (true) { brr x = 2; y = x; } fn f(x) { return x; } brr z = f(3);", .expect = &.{ .{ "x", "1" }, .{ "y", "2" }, .{ "z", "3" } } },
+
+    // Recursion deeper than the call depth limit is reported (#176).
+    .{ .src = "fn f() { return f(); } f();", .diagnostic = .call_depth_exceeded, .max_call_depth = 50 },
+    .{ .src = "fn f(n) { if (n == 0) { return 0; } return 1 + f(n - 1); } brr r = f(50);", .expect = &.{.{ "r", "50" }}, .max_call_depth = 51 },
+    .{ .src = "fn f(n) { if (n == 0) { return 0; } return 1 + f(n - 1); } brr r = f(51);", .diagnostic = .call_depth_exceeded, .max_call_depth = 51 },
+    // The depth goes back down when calls return: many calls in sequence are fine.
+    .{ .src = "fn f() { return 1; } brr s = 0; for (i in 0 .. 200) { s += f(); }", .expect = &.{.{ "s", "200" }}, .max_call_depth = 5 },
+
+    // An array that contains itself prints as `[...]` (#177).
+    .{ .src = "brr a = []; a.push(a); a.push(1); println(a);", .output = "[[...],1]\n" },
+    .{ .src = "brr a = [1]; brr b = [a, a]; println(b);", .output = "[[1],[1]]\n" },
+    .{ .src = "struct S { arr, } brr a = []; a.push(S { arr: a }); println(a);", .output = "[S {arr: [...]}]\n" },
+
     // Function calls check the number of arguments (#103).
     .{ .src = "fn f(a, b) { return a; } brr x = f(1);", .diagnostic = .argument_count_mismatch },
     .{ .src = "fn f(a, b) { return a; } brr x = f(1, 2, 3);", .diagnostic = .argument_count_mismatch },
@@ -298,6 +327,7 @@ fn runTestCase(comptime case: TestCase) !void {
 
     var interpreter = try Interpreter.init(alloc, &parser.tree);
     defer interpreter.deinit();
+    if (case.max_call_depth) |limit| interpreter.max_call_depth = limit;
 
     var output = std.ArrayList(u8).init(alloc);
     defer output.deinit();

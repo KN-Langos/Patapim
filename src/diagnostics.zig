@@ -183,6 +183,8 @@ pub const Interpreter = enum(u16) {
     import_not_loaded = 36,
     unknown_module_member = 37,
     private_module_member = 38,
+    already_declared = 39,
+    call_depth_exceeded = 40,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -224,6 +226,8 @@ pub const Interpreter = enum(u16) {
             .import_conflict => .{ .message = "Cannot import '{s}': a value with that name already exists here.", .label = "Name already defined.", .err = error.RuntimeError },
             .import_not_loaded => .{ .message = "This import was not loaded. Imports must be at the top level of a file.", .label = "Not loaded.", .err = error.RuntimeError },
             .unknown_module_member => .{ .message = "Module '{s}' has no '{s}'.", .label = "Not in this module.", .err = error.RuntimeError },
+            .already_declared => .{ .message = "'{s}' is already declared in this scope.", .label = "Declared again here.", .err = error.RuntimeError },
+            .call_depth_exceeded => .{ .message = "Maximum call depth ({d}) exceeded. Is there a recursion without an end?", .label = "Called here.", .err = error.RuntimeError },
             .private_module_member => .{ .message = "'{s}' in module '{s}' is not public. Mark it `pub` to import it.", .label = "Not public.", .err = error.RuntimeError },
         };
     }

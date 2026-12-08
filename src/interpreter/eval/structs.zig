@@ -47,7 +47,10 @@ pub fn evalStructDeclaration(self: *Self, node: ast.Node, env: *runtime.Environm
         .environment = struct_env,
     };
 
-    try env.declareType(struct_name, struct_type);
+    env.declareType(struct_name, struct_type) catch |err| switch (err) {
+        error.TypeAlreadyDeclared => return self.report(.already_declared, self.tree.getNodeUnsafe(struct_decl.name).span, .{struct_name}),
+        else => return err,
+    };
 
     return runtime.RuntimeValue.Null;
 }
@@ -83,7 +86,7 @@ pub fn evalEnumDeclaration(self: *Self, node: ast.Node, env: *runtime.Environmen
         .methods = methods,
     };
 
-    try env.define(enum_type.name, .{ .Enum = enum_type }, false);
+    try self.define(env, enum_type.name, .{ .Enum = enum_type }, false, self.tree.getNodeUnsafe(enum_decl.name).span);
     return .Null;
 }
 
