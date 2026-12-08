@@ -45,19 +45,25 @@ pub fn evalIndexedAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env
     const index = try self.evalNode(tree, index_access.index, env);
     const target = try self.evalNode(tree, index_access.target, env);
 
-    if (target != .Array) {
-        return self.report(.not_indexable, node.span, .{@tagName(target)});
-    }
+    const len = switch (target) {
+        .Array => |array| array.items.len,
+        .String => |string| string.len,
+        else => return self.report(.not_indexable, node.span, .{@tagName(target)}),
+    };
     if (index != .Integer) {
         return self.report(.index_not_integer, node.span, .{@tagName(index)});
     }
 
-    if (index.Integer < 0 or index.Integer >= target.Array.items.len) {
+    if (index.Integer < 0 or index.Integer >= len) {
         return self.report(.index_out_of_bounds, node.span, .{index.Integer});
     }
 
     const usize_index: usize = @intCast(index.Integer);
 
-    const value = target.Array.items[usize_index];
-    return value;
+    return switch (target) {
+        .Array => |array| array.items[usize_index],
+        // A one-byte string.
+        .String => |string| .{ .String = string[usize_index..][0..1] },
+        else => unreachable,
+    };
 }

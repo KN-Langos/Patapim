@@ -110,15 +110,18 @@ pub fn evalMemberAccess(self: *Self, tree: *const ast.Tree, node: ast.Node, env:
     const member = try self.getNode(tree, member_access.member, node.span);
 
     const target = try self.evalNode(tree, member_access.target, env);
-    if (target == .Array) {
-        if (std.mem.eql(u8, member.kind.identifier, "len")) {
-            return runtime.RuntimeValue{ .Integer = @intCast(target.Array.items.len) };
+    if (target == .Array or target == .String) {
+        const name = member.kind.identifier;
+        if (std.mem.eql(u8, name, "len")) {
+            const len = if (target == .Array) target.Array.items.len else target.String.len;
+            return .{ .Integer = @intCast(len) };
         }
-        if (std.mem.eql(u8, member.kind.identifier, "push")) {
-            return runtime.RuntimeValue{ .IntrinsicFunction = .{
-                .ptr = intrinsics.arrayPush,
-                .this = target.Array,
-            } };
+        // Bind the method to this array or string.
+        const methods = if (target == .Array) intrinsics.array_methods else intrinsics.string_methods;
+        if (methods.get(name)) |method| {
+            var bound = method;
+            bound.this = if (target == .Array) .{ .array = target.Array } else .{ .string = target.String };
+            return .{ .IntrinsicFunction = bound };
         }
     } else if (target == .Tuple and member.kind == .integer_literal) {
         if (member.kind.integer_literal >= target.Tuple.len) {

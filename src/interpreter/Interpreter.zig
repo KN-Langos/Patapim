@@ -310,6 +310,9 @@ pub fn evalAssignment(self: *Self, tree: *const ast.Tree, node: ast.Node, env: *
             const index = try evalNode(self, tree, name_node.kind.indexed_access.index, env);
             const array = try evalNode(self, tree, name_node.kind.indexed_access.target, env);
 
+            if (array == .String) {
+                return self.report(.string_immutable, node.span, .{});
+            }
             if (array != .Array) {
                 return self.report(.not_indexable, node.span, .{@tagName(array)});
             }

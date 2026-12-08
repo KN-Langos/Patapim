@@ -164,6 +164,9 @@ pub const Interpreter = enum(u16) {
     unknown_struct_type = 27,
     not_indexable = 28,
     member_access_on_non_struct = 29,
+    argument_type_mismatch = 30,
+    string_immutable = 31,
+    slice_out_of_bounds = 32,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -196,7 +199,10 @@ pub const Interpreter = enum(u16) {
             .invalid_assignment_target => .{ .message = "Cannot assign to {s}.", .label = "Not assignable.", .err = error.UnsupportedNodeType },
             .unknown_struct_type => .{ .message = "Struct type '{s}' does not exist.", .label = "Unknown struct type.", .err = error.RuntimeError },
             .not_indexable => .{ .message = "Cannot index a value of type {s}.", .label = "Not indexable.", .err = error.RuntimeError },
-            .member_access_on_non_struct => .{ .message = "Cannot access '{s}' on a value of type {s}.", .label = "Not a struct.", .err = error.RuntimeError },
+            .member_access_on_non_struct => .{ .message = "Cannot access '{s}' on a value of type {s}.", .label = "No such member.", .err = error.RuntimeError },
+            .argument_type_mismatch => .{ .message = "Argument {d} must be {s}, but got {s}.", .label = "Wrong argument type.", .err = error.RuntimeError },
+            .string_immutable => .{ .message = "Strings can't be changed. Build a new string instead.", .label = "Strings are immutable.", .err = error.RuntimeError },
+            .slice_out_of_bounds => .{ .message = "Slice {d}..{d} is out of bounds for a string of length {d}.", .label = "Slice out of bounds.", .err = error.IndexOutOfBounds },
         };
     }
 };

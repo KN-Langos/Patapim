@@ -1,5 +1,6 @@
 const std = @import("std");
 
+const common = @import("../common.zig");
 const ast = @import("../parse/ast.zig");
 const Interpreter = @import("Interpreter.zig");
 
@@ -14,7 +15,11 @@ pub const Error = error{
 // Runtime values used during the execution of the program.
 // These values are used in the interpreter and can be of different types.
 // They are designed to be flexible and can represent integers, floats, booleans, and strings.
-pub const RuntimeValue = union(enum) {
+// The type of a runtime value. Declared separately so types inside `RuntimeValue`
+// (like `IntrinsicFunctionValue.params`) can refer to it.
+pub const ValueType = enum { Integer, Float, Boolean, String, Array, Tuple, Void, Function, NativeFunction, IntrinsicFunction, Struct };
+
+pub const RuntimeValue = union(ValueType) {
     Integer: i64,
     Float: f64,
     Boolean: bool,
@@ -128,9 +133,24 @@ pub const NativeFunctionValue = struct {
 };
 
 pub const IntrinsicFunctionValue = struct {
-    ptr: *const fn (?RuntimeValue, []const RuntimeValue, *Interpreter) Interpreter.Error!RuntimeValue,
-    // For a method looked up on an array (`a.push`): the array it is called on.
-    this: ?*std.ArrayList(RuntimeValue) = null,
+    // Called with `this`, the arguments, the interpreter and the call's span (for diagnostics).
+    ptr: *const fn (?RuntimeValue, []const RuntimeValue, *Interpreter, common.Span) Interpreter.Error!RuntimeValue,
+    // Argument types, checked before the call. `null` accepts any arguments.
+    params: ?[]const ValueType = null,
+    // For a method looked up on a value (`a.push`, `s.trim`): the value it is called on.
+    this: ?Receiver = null,
+
+    pub const Receiver = union(enum) {
+        array: *std.ArrayList(RuntimeValue),
+        string: []const u8,
+
+        pub fn value(self: Receiver) RuntimeValue {
+            return switch (self) {
+                .array => |array| .{ .Array = array },
+                .string => |string| .{ .String = string },
+            };
+        }
+    };
 };
 
 // Structs are values: copying the `StructValue` shares `fields`, so the interpreter
