@@ -9,6 +9,9 @@ const runtime = @import("../runtime.zig");
 pub fn evalBinaryExpr(self: *Self, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
     const binary_expr = node.kind.binary_operator;
     const left_value = try self.evalNode(binary_expr.left, env);
+    // `and` / `or` short-circuit (#206): `false and x` and `true or x` don't evaluate `x`.
+    if (left_value == .Boolean and left_value.Boolean == (binary_expr.operator == .LOGICAL_OR) and
+        (binary_expr.operator == .LOGICAL_AND or binary_expr.operator == .LOGICAL_OR)) return left_value;
     const right_value = try self.evalNode(binary_expr.right, env);
 
     // The operator code returns bare errors; turn them into diagnostics here, in one place.

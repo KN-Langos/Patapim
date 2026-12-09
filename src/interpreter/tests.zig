@@ -193,6 +193,12 @@ const test_cases = [_]TestCase{
     .{ .src = "brr n = 2; brr x = 1 + switch (n) { 1 => 10, 2 => 20, } * 2; brr a = [switch (n) { 2 => \"a\" }]; brr nested = switch (\"hi\") { \"hi\" => switch (n) { 2 => \"in\" } }; brr calls = 0; fn f() { calls += 1; return 2; } brr once = switch (f()) { 1 => 1, 2 => 2 };", .expect = &.{ .{ "x", "41" }, .{ "a", "[a]" }, .{ "nested", "in" }, .{ "calls", "1" }, .{ "once", "2" } } },
     .{ .src = "brr r = switch (9) { 1 => \"one\", else => null };", .expect = &.{.{ "r", "null" }} },
     .{ .src = "brr r = switch (2) { 1 => \"one\" };", .diagnostic = .no_switch_case_matched },
+    // `and` / `or` short-circuit (#206).
+    .{ .src = "brr calls = 0; fn t() { calls += 1; return true; } brr a = true or t(); brr b = false and t(); brr c = true || t(); brr d = false && t(); brr e = false or t(); brr f = true and t();", .expect = &.{ .{ "a", "true" }, .{ "b", "false" }, .{ "c", "true" }, .{ "d", "false" }, .{ "e", "true" }, .{ "f", "true" }, .{ "calls", "2" } } },
+    .{ .src = "brr age = int(\"abc\"); brr bad = age == null or age < 0; brr a = [1, 2]; brr i = 5; brr found = i < a.len and a[i] == 2; brr x = 1; brr ok = x != null and x > 0;", .expect = &.{ .{ "bad", "true" }, .{ "found", "false" }, .{ "ok", "true" } } },
+    // Operands must still be booleans when they are evaluated.
+    .{ .src = "brr r = 1 or true;", .diagnostic = .invalid_binary_operands },
+    .{ .src = "brr r = true and 1;", .diagnostic = .invalid_binary_operands },
     // try / catch / throw (#170).
     .{ .src = "brr m = \"\"; brr c = \"\"; brr v = 1; try { brr x = 1 / 0; } catch (e) { m = e.message; c = e.code; v = e.value; }", .expect = &.{ .{ "m", "Division by zero." }, .{ "c", "I025" }, .{ "v", "null" } } },
     .{ .src = "fn risky(n) { if (n > 2) { throw \"too big: \" + n; } return n; } brr log = []; try { log.push(risky(1)); log.push(risky(5)); log.push(\"not here\"); } catch (e) { log.push(e.message); log.push(e.code); }", .expect = &.{.{ "log", "[1,too big: 5,null]" }} },

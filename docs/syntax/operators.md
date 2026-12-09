@@ -40,6 +40,13 @@ brr old = i++;   // old is 5, i is 6
 !/not  Logical NOT          (!true → false)
 ```
 
+The operands must be booleans. `and` and `or` **short-circuit**: the right side is evaluated only if the left side doesn't decide the result already, so it can rely on the left side being true (for `and`) or false (for `or`):
+
+```
+if (age == null or age < 0) { ... }        // `age < 0` only runs when age isn't null
+if (i < a.len and a[i] == target) { ... }  // a[i] only runs when i is in range
+```
+
 ### 4. Bitwise Operators
 ```
 &   AND          (5 & 3 → 1)
