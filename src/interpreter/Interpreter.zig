@@ -251,105 +251,114 @@ pub fn interpret(self: *Self, root_id: usize) !void {
     };
 }
 
-// Evaluates a node in the AST self.tree.
-// It dispatches the evaluation to the appropriate handler based on the node type.
-// The node can be a module, code block, expression, or variable declaration.
+// Evaluates a node in the AST self.tree. It runs for every node, so it stays a small dispatcher (#193):
+// - handlers get the node id (see `byId`), not a 64-byte copy of the node per call site;
+// - handlers that are rarely hot (declarations, loops, ...) are never inlined here.
 pub fn evalNode(self: *Self, node_id: usize, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const node = try self.getNode(node_id, common.Span{ .start = node_id, .end = node_id + 1 });
 
     return switch (node.kind) {
-        .module => |module| {
-            // A file's top-level statements run directly in `env`, its top-level scope.
-            const body = try self.getNode(module.body, node.span);
-            for (body.kind.code_block) |stmt_id| {
-                _ = try self.evalNode(stmt_id, env);
-            }
-            return .Null;
-        },
-        .code_block => |code_block| {
-            // A block has its own scope only if it declares something. Most loop and `if` bodies
-            // don't, and running them in the enclosing scope saves an allocation per run (#186).
-            const block_env = if (self.declaresNames(code_block)) try self.newEnv(env) else env;
-            defer if (block_env != env) self.releaseEnv(block_env);
-
-            for (code_block) |stmt_id| {
-                _ = try self.evalNode(stmt_id, block_env);
-            }
-            return .Null;
-        },
-        .array_literal => evalArrayLiteral(self, node, env),
-        .indexed_access => evalIndexedAccess(self, node, env),
-        .member_access => self.evalMemberAccess(node, env),
-        .integer_literal => runtime.RuntimeValue{ .Integer = @intCast(node.kind.integer_literal) },
-        .float_literal => runtime.RuntimeValue{ .Float = node.kind.float_literal },
-        .boolean_literal => runtime.RuntimeValue{ .Boolean = node.kind.boolean_literal },
+        .integer_literal => |value| .{ .Integer = @intCast(value) },
+        .float_literal => |value| .{ .Float = value },
+        .boolean_literal => |value| .{ .Boolean = value },
         .null_literal => .Null,
-        .string_literal => runtime.RuntimeValue{ .String = node.kind.string_literal },
-        .identifier => |identifier| {
-            return self.lookup(env, try self.symbolOf(node_id)) orelse self.report(.identifier_not_found, node.span, .{identifier});
-        },
-        .assignment => try self.evalAssignment(node, env),
-        .binary_operator => try self.evalBinaryExpr(node, env),
-        .unary_operator => try self.evalUnaryExpr(node, env),
-        .expression_group => |group| {
-            // Evaluate the expression inside the group.
-            return try self.evalNode(group.expression, env);
-        },
-        .expr_stmt => |expr_stmt| {
-            // Evaluate the expression statement.
-            return try self.evalNode(expr_stmt, env);
-        },
-        .variable_ref => |variable_ref| {
-            const symbol = try self.symbolOf(variable_ref);
-            return self.lookup(env, symbol) orelse self.report(.identifier_not_found, node.span, .{self.symbols.name(symbol)});
-        },
-        .tuple => self.evalTuple(node, env),
-        .variable => |variable| {
-            // Evaluate the variable declaration.
-            const value = try self.copyValue(try self.evalNode(variable.expression, env));
+        .string_literal => |value| .{ .String = value },
+        .expression_group => |group| self.evalNode(group.expression, env),
+        .expr_stmt => |expr_stmt| self.evalNode(expr_stmt, env),
+        .identifier => evalVariableRef(self, node_id, node.span, env),
+        .variable_ref => |variable_ref| evalVariableRef(self, variable_ref, node.span, env),
+        .module => |module| @call(.never_inline, evalModule, .{ self, module, node.span, env }),
+        .code_block => |code_block| @call(.never_inline, evalBlock, .{ self, code_block, env }),
+        .variable => |variable| @call(.never_inline, evalDeclaration, .{ self, variable.name, variable.expression, true, env }),
+        .constant => |constant| @call(.never_inline, evalDeclaration, .{ self, constant.name, constant.expression, false, env }),
+        .array_literal => @call(.never_inline, byId(evalArrayLiteral), .{ self, node_id, env }),
+        .indexed_access => byId(evalIndexedAccess)(self, node_id, env),
+        .member_access => byId(evalMemberAccess)(self, node_id, env),
+        .assignment => byId(evalAssignment)(self, node_id, env),
+        .binary_operator => byId(evalBinaryExpr)(self, node_id, env),
+        .unary_operator => byId(evalUnaryExpr)(self, node_id, env),
+        .tuple => @call(.never_inline, byId(evalTuple), .{ self, node_id, env }),
+        .function_def => @call(.never_inline, byId(evalFunctionDefinition), .{ self, node_id, env }),
+        .native_function_decl => @call(.never_inline, byId(evalNativeFunctionDeclaration), .{ self, node_id, env }),
+        .function_call => byId(evalFunctionCall)(self, node_id, env),
+        .conditional => byId(evalConditional)(self, node_id, env),
+        .switch_statement => @call(.never_inline, byId(evalSwitch), .{ self, node_id, env }),
+        .closure => @call(.never_inline, byId(evalClosure), .{ self, node_id, env }),
+        .loop => @call(.never_inline, byId(evalLoop), .{ self, node_id, env }),
+        .while_loop => @call(.never_inline, byId(evalWhile), .{ self, node_id, env }),
+        .for_loop => @call(.never_inline, byId(evalForLoop), .{ self, node_id, env }),
+        .inline_conditional => byId(evalInlineConditional)(self, node_id, env),
+        .struct_decl => @call(.never_inline, byId(evalStructDeclaration), .{ self, node_id, env }),
+        .enum_decl => @call(.never_inline, byId(evalEnumDeclaration), .{ self, node_id, env }),
+        .struct_literal => @call(.never_inline, byId(evalStructLiteral), .{ self, node_id, env }),
+        .import => @call(.never_inline, evalImport, .{ self, node_id, node, env }),
+        .break_stmt, .continue_stmt, .return_stmt => byId(evalJump)(self, node_id, env),
+        else => @call(.never_inline, evalUnsupported, .{ self, node }),
+    };
+}
 
-            try self.define(env, try self.symbolOf(variable.name), value, true, self.tree.getNodeUnsafe(variable.name).span);
-            return value;
-        },
-        .constant => |constant| {
-            // Evaluate the constant declaration.
-            const value = try self.copyValue(try self.evalNode(constant.expression, env));
+// Wraps `handler(self, node, env)` so that `evalNode` passes only the node id: passing the node
+// by value made a copy of it per call site, which cost up to ~20% in arithmetic-heavy loops.
+fn byId(comptime handler: fn (*Self, ast.Node, *runtime.Environment) Self.Error!runtime.RuntimeValue) fn (*Self, usize, *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    return struct {
+        fn call(self: *Self, node_id: usize, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+            return handler(self, self.tree.getNodeUnsafe(node_id), env);
+        }
+    }.call;
+}
 
-            try self.define(env, try self.symbolOf(constant.name), value, false, self.tree.getNodeUnsafe(constant.name).span);
-            return value;
+// A variable's value. `name_id` is its identifier node.
+fn evalVariableRef(self: *Self, name_id: usize, span: common.Span, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const symbol = try self.symbolOf(name_id);
+    return self.lookup(env, symbol) orelse self.report(.identifier_not_found, span, .{self.symbols.name(symbol)});
+}
+
+// A file's top-level statements run directly in `env`, its top-level scope.
+fn evalModule(self: *Self, module: ast.Module, span: common.Span, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const body = try self.getNode(module.body, span);
+    for (body.kind.code_block) |stmt_id| {
+        _ = try self.evalNode(stmt_id, env);
+    }
+    return .Null;
+}
+
+fn evalBlock(self: *Self, statements: []const usize, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    // A block has its own scope only if it declares something. Most loop and `if` bodies
+    // don't, and running them in the enclosing scope saves an allocation per run (#186).
+    const block_env = if (self.declaresNames(statements)) try self.newEnv(env) else env;
+    defer if (block_env != env) self.releaseEnv(block_env);
+
+    for (statements) |stmt_id| {
+        _ = try self.evalNode(stmt_id, block_env);
+    }
+    return .Null;
+}
+
+// `brr name = expression;` or `const name = expression;`.
+fn evalDeclaration(self: *Self, name: usize, expression: usize, is_mutable: bool, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const value = try self.copyValue(try self.evalNode(expression, env));
+    try self.define(env, try self.symbolOf(name), value, is_mutable, self.tree.getNodeUnsafe(name).span);
+    return value;
+}
+
+// `break`, `continue` and `return`, propagated as errors (see `return_value`).
+fn evalJump(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    switch (node.kind) {
+        .return_stmt => |return_stmt| {
+            self.return_value = if (return_stmt.value) |value_id| try self.evalNode(value_id, env) else .Null;
+            return error.Return;
         },
-        .function_def => self.evalFunctionDefinition(node, env),
-        .native_function_decl => self.evalNativeFunctionDeclaration(node, env),
-        .function_call => return try self.evalFunctionCall(node, env),
-        .conditional => return try self.evalConditional(node, env),
-        .switch_statement => return try self.evalSwitch(node, env),
-        .closure => return try self.evalClosure(node, env),
-        .loop => return try self.evalLoop(node, env),
-        .while_loop => return try self.evalWhile(node, env),
-        .for_loop => return try self.evalForLoop(node, env),
-        .break_stmt, .continue_stmt => {
+        else => {
             const keyword = if (node.kind == .break_stmt) "break" else "continue";
             if (self.loop_depth == 0) return self.report(.break_outside_loop, node.span, .{keyword});
             return if (node.kind == .break_stmt) error.Break else error.Continue;
         },
-        .return_stmt => |returnStmt| {
-            self.return_value = if (returnStmt.value) |value_id|
-                try self.evalNode(value_id, env)
-            else
-                .Null;
-            return error.Return;
-        },
-        .inline_conditional => return try self.evalInlineConditional(node, env),
-        .struct_decl => return try self.evalStructDeclaration(node, env),
-        .enum_decl => self.evalEnumDeclaration(node, env),
-        .struct_literal => self.evalStructLiteral(node, env),
-        .import => self.evalImport(node_id, node, env),
-        else => {
-            LOG.warn("Unsupported node type: {s}", .{@tagName(node.kind)});
+    }
+}
 
-            return self.report(.unsupported_node, node.span, .{@tagName(node.kind)});
-        },
-    };
+fn evalUnsupported(self: *Self, node: ast.Node) Self.Error!runtime.RuntimeValue {
+    LOG.warn("Unsupported node type: {s}", .{@tagName(node.kind)});
+    return self.report(.unsupported_node, node.span, .{@tagName(node.kind)});
 }
 
 pub fn evalAssignment(self: *Self, node: ast.Node, env: *runtime.Environment) !runtime.RuntimeValue {
