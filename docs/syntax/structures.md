@@ -16,7 +16,7 @@ struct Point {
 
 
 // Instantiation
-brr p = Point { x: 10, y: 20 }
+brr p = Point { x: 10, y: 20 };
 ```
 
 **Structure Characteristics:**
@@ -24,13 +24,23 @@ brr p = Point { x: 10, y: 20 }
 - Named Fields: Elements accessed by name instead of position
 - Mutable: Fields can be modified after creation (if not constant)
 - Methods: Can contain attached functions
-- Type-Safe: Enforces field types on assignment
+- Complete: A struct literal must give every field a value, in any order. A missing field, an unknown field or a field given twice is an error:
+
+```
+struct Point { x, y, }
+brr a = Point { y: 2, x: 1 };   // OK: any order
+brr b = Point { x: 1 };         // error[I045]: Missing field 'y' in struct literal of type 'Point'.
+brr c = Point { x: 1, y: 2, z: 3 };  // error[I014]: Field 'z' does not exist in struct type 'Point'.
+brr d = Point { x: 1, x: 2, y: 3 };  // error[I046]: Field 'x' is given twice.
+```
+
+  Use `null` for a field that has no value yet: `Point { x: 1, y: null }`.
 
 ## Accessing Elements
 Structures use dot notation with field names:
 
 ```
-brr point = Point { x: 5, y: 12 }
+brr point = Point { x: 5, y: 12 };
 
 // Field access
 brr x = point.x;       // 5
