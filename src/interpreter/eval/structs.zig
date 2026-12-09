@@ -35,7 +35,7 @@ pub fn evalStructDeclaration(self: *Self, node: ast.Node, env: *runtime.Environm
         };
 
         const func_name = try self.getIdentifierName(decl_node.name);
-        try functions.put(func_name, try functions_eval.makeFunctionValue(self, decl_node.parameters, decl_node.body, struct_env));
+        try functions.put(func_name, try functions_eval.makeFunctionValue(self, decl_node.name, decl_node.parameters, decl_node.body, struct_env));
     }
 
     // Struct values point to their type, so it must not move.
@@ -76,7 +76,7 @@ pub fn evalEnumDeclaration(self: *Self, node: ast.Node, env: *runtime.Environmen
             else => return self.report(.unsupported_node, decl.span, .{@tagName(decl.kind)}),
         };
 
-        try methods.put(try self.getIdentifierName(function_def.name), try functions_eval.makeFunctionValue(self, function_def.parameters, function_def.body, enum_env));
+        try methods.put(try self.getIdentifierName(function_def.name), try functions_eval.makeFunctionValue(self, function_def.name, function_def.parameters, function_def.body, enum_env));
     }
 
     const enum_type = try alloc.create(runtime.EnumType);

@@ -200,6 +200,79 @@ pub const TokenType = enum {
     STRING_LITERAL,
     IDENTIFIER,
     EOF, // End of file.
+
+    // How the token appears in diagnostics: as it is written (`';'`, `'while'`),
+    // or described ("a name", "end of file").
+    pub fn describe(self: TokenType) []const u8 {
+        return descriptions[@intFromEnum(self)];
+    }
+
+    const descriptions = blk: {
+        @setEvalBranchQuota(20_000);
+        var table: [@typeInfo(TokenType).@"enum".fields.len][]const u8 = undefined;
+        for (&table, 0..) |*description, i| description.* = switch (@as(TokenType, @enumFromInt(i))) {
+            .LEFT_PAREN => "'('",
+            .RIGHT_PAREN => "')'",
+            .LEFT_CURLY => "'{'",
+            .RIGHT_CURLY => "'}'",
+            .LEFT_SQUARE => "'['",
+            .RIGHT_SQUARE => "']'",
+            .EQ_EQ => "'=='",
+            .NOT_EQ => "'!='",
+            .LESS_THAN => "'<'",
+            .GREATER_THAN => "'>'",
+            .LESS_EQUAL => "'<='",
+            .GREATER_EQUAL => "'>='",
+            .BANG => "'!'",
+            .BITWISE_NOT => "'~'",
+            .BITWISE_OR => "'|'",
+            .BITWISE_AND => "'&'",
+            .BITWISE_XOR => "'^'",
+            .LOGICAL_AND => "'&&'",
+            .LOGICAL_OR => "'||'",
+            .BITSHIFT_LEFT => "'<<'",
+            .BITSHIFT_RIGHT => "'>>'",
+            .BITWISE_OR_ASSIGN => "'|='",
+            .BITWISE_AND_ASSIGN => "'&='",
+            .BITWISE_XOR_ASSIGN => "'^='",
+            .ASSIGN => "'='",
+            .ADD => "'+'",
+            .SUBTRACT => "'-'",
+            .DIVIDE => "'/'",
+            .MULTIPLY => "'*'",
+            .MODULO => "'%'",
+            .ADD_ASSIGN => "'+='",
+            .SUB_ASSIGN => "'-='",
+            .MUL_ASSIGN => "'*='",
+            .DIV_ASSIGN => "'/='",
+            .MOD_ASSIGN => "'%='",
+            .INCREMENT => "'++'",
+            .DECREMENT => "'--'",
+            .SEMICOLON => "';'",
+            .COLON => "':'",
+            .DOT => "'.'",
+            .COMMA => "','",
+            .RANGE => "'..'",
+            .SPREAD => "'...'",
+            .ARROW => "'->'",
+            .FAT_ARROW => "'=>'",
+            .AT => "'@'",
+            .HASH => "'#'",
+            .QUESTION => "'?'",
+            .DOLLAR => "'$'",
+            .INTEGER_LITERAL => "an integer",
+            .FLOAT_LITERAL => "a float",
+            .CHAR_LITERAL => "a character",
+            .STRING_LITERAL => "a string",
+            .IDENTIFIER => "a name",
+            .EOF => "end of file",
+            // Keywords: written as in `KEYWORD_MAP`.
+            else => |token| for (KEYWORD_MAP.keys(), KEYWORD_MAP.values()) |keyword, keyword_token| {
+                if (keyword_token == token) break "'" ++ keyword ++ "'";
+            } else @compileError("No description for token " ++ @tagName(token)),
+        };
+        break :blk table;
+    };
 };
 
 // Reports a diagnostic from `src/diagnostics.zig` for the token being scanned.
@@ -474,17 +547,17 @@ fn lexNumber(self: *Self, literal_value: *LiteralValue) !TokenType {
         switch (next_char) {
             'b', 'B' => {
                 base = 2; // Binary.
-                if (self.isAtEnd()) return self.report(.missing_binary_digits);
+                if (self.isAtEnd() or !isValidDigitForBase(self.source[self.current], base)) return self.report(.missing_binary_digits);
                 char = self.source[self.current];
             },
             'o', 'O' => {
                 base = 8; // Octal.
-                if (self.isAtEnd()) return self.report(.missing_octal_digits);
+                if (self.isAtEnd() or !isValidDigitForBase(self.source[self.current], base)) return self.report(.missing_octal_digits);
                 char = self.source[self.current];
             },
             'x', 'X' => {
                 base = 16; // Hexadecimal.
-                if (self.isAtEnd()) return self.report(.missing_hex_digits);
+                if (self.isAtEnd() or !isValidDigitForBase(self.source[self.current], base)) return self.report(.missing_hex_digits);
                 char = self.source[self.current];
             },
             else => {
@@ -578,9 +651,12 @@ fn lexNumber(self: *Self, literal_value: *LiteralValue) !TokenType {
 
     // Else parse the number as integer.
     // If it fails, it means that the number is not valid.
-    const parsed_int = std.fmt.parseInt(u64, cleaned_str, base) catch |err| {
-        LOG.err("Error while calling parseInt(...). This should not occur! Error message: {any}", .{err});
-        return self.report(.invalid_integer_literal);
+    const parsed_int = std.fmt.parseInt(u64, cleaned_str, base) catch |err| switch (err) {
+        error.Overflow => return self.report(.integer_literal_too_large),
+        error.InvalidCharacter => {
+            LOG.err("Error while calling parseInt(...). This should not occur! Error message: {any}", .{err});
+            return self.report(.invalid_integer_literal);
+        },
     };
 
     // Return integer token type and modify literal value.

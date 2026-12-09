@@ -7,18 +7,23 @@ const Self = @import("../Interpreter.zig");
 const runtime = @import("../runtime.zig");
 const structs = @import("structs.zig");
 
-// A function value with `parameters` (`parameter` nodes) and `body`, run in `env` when called.
-// The caller keeps `env` alive.
-pub fn makeFunctionValue(self: *Self, parameters: []const usize, body: usize, env: *runtime.Environment) Self.Error!*const runtime.FunctionValue {
-    const param_names = try self.mem_alloc_arena.allocator().alloc(runtime.Symbol, parameters.len);
-    for (parameters, param_names, 0..) |param, *name, i| {
+// A function value named `name` (null for closures) with `parameters` (`parameter` nodes) and `body`,
+// run in `env` when called. The caller keeps `env` alive.
+pub fn makeFunctionValue(self: *Self, name_node: ?usize, parameters: []const usize, body: usize, env: *runtime.Environment) Self.Error!*const runtime.FunctionValue {
+    const arena = self.mem_alloc_arena.allocator();
+    const param_names = try arena.alloc(runtime.Symbol, parameters.len);
+    const param_texts = try arena.alloc([]const u8, parameters.len);
+    for (parameters, param_names, param_texts, 0..) |param, *name, *text, i| {
+        text.* = try self.getIdentifierName(self.tree.getNodeUnsafe(param).kind.parameter.name);
         name.* = try self.symbolOf(self.tree.getNodeUnsafe(param).kind.parameter.name);
         if (std.mem.indexOfScalar(runtime.Symbol, param_names[0..i], name.*) != null)
             return self.report(.already_declared, self.tree.getNodeUnsafe(param).span, .{self.symbols.name(name.*)});
     }
     const function = try self.mem_alloc_arena.allocator().create(runtime.FunctionValue);
     function.* = .{
+        .name = if (name_node) |id| try self.getIdentifierName(id) else null,
         .parameters = param_names,
+        .parameter_names = param_texts,
         .body_id = body,
         .environment = env,
         .tree = self.tree,
@@ -30,7 +35,7 @@ pub fn makeFunctionValue(self: *Self, parameters: []const usize, body: usize, en
 pub fn evalClosure(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const closure = node.kind.closure;
     try self.markCaptured(env);
-    return .{ .Function = try makeFunctionValue(self, closure.parameters, closure.body, env) };
+    return .{ .Function = try makeFunctionValue(self, null, closure.parameters, closure.body, env) };
 }
 
 // Evaluates a function definition and defines the function in `env`.
@@ -40,7 +45,7 @@ pub fn evalFunctionDefinition(self: *Self, node: ast.Node, env: *runtime.Environ
 
     // The function keeps its defining scope alive.
     try self.markCaptured(env);
-    const function_value = try makeFunctionValue(self, function_def.parameters, function_def.body, env);
+    const function_value = try makeFunctionValue(self, function_def.name, function_def.parameters, function_def.body, env);
 
     // Define the function in the environment.
     try self.define(env, try self.symbolOf(function_def.name), .{ .Function = function_value }, true, self.tree.getNodeUnsafe(function_def.name).span);

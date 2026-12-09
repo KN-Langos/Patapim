@@ -104,8 +104,11 @@ fn expect(self: *Self, expected_type: TokenType) Self.Error!Token {
     else {
         @branchHint(.unlikely);
         const invalid_token = try self.advance();
-        // TODO: Make some kind of map to report expected tokens in a more pretty way.
-        return self.report(.invalid_token, .{ .start = invalid_token.span.start, .end = invalid_token.span.end }, .{ expected_type, invalid_token.lexeme });
+        // The found token is shown as written, or as "end of file".
+        const at_end = invalid_token.type == .EOF;
+        const quote = if (at_end) "" else "'";
+        const found = if (at_end) "end of file" else invalid_token.lexeme;
+        return self.report(.invalid_token, .{ .start = invalid_token.span.start, .end = invalid_token.span.end }, .{ expected_type.describe(), quote, found, quote });
     }
 }
 
@@ -1872,6 +1875,29 @@ test "Lexer errors are added to the parser's diagnostic log" {
     try std.testing.expectEqual(1, log.len);
     try std.testing.expectEqualStrings(diagnostics.code(diagnostics.Lexer.unterminated_string_literal), log[0].code.?);
     try std.testing.expectEqual(1, log[0].labels.len);
+}
+
+// Messages show tokens as they are written, and number mistakes as normal errors (#180).
+test "Diagnostics name tokens and numbers readably" {
+    const cases = [_]struct { []const u8, []const u8, []const u8 }{
+        .{ "brr a = 1", "P001", "Expected ';', found end of file." },
+        .{ "brr a = (1;", "P001", "Expected ')', found ';'." },
+        .{ "while true {}", "P001", "Expected '(', found 'true'." },
+        .{ "brr a = 0x;", "L008", "Invalid number literal. Expected hexadecimal number after '0x'." },
+        .{ "brr a = 0b2;", "L006", "Invalid number literal. Expected binary number after '0b'." },
+        .{ "brr a = 0o", "L007", "Invalid number literal. Expected octal number after '0o'." },
+        .{ "brr a = 99999999999999999999;", "L017", "Integer literal is too large: integers have 64 bits." },
+    };
+    for (cases) |case| {
+        var lexer: Lexer = .{ .source = case[0] };
+        var parser = Self.init(std.testing.allocator, &lexer);
+        defer parser.deinit(true);
+
+        try std.testing.expect(std.meta.isError(parser.parseWholeSource()));
+        const diagnostic = parser.diagnostic_log.getLast();
+        try std.testing.expectEqualStrings(case[1], diagnostic.code.?);
+        try std.testing.expectEqualStrings(case[2], diagnostic.message);
+    }
 }
 
 test "Parse simple addition expression" {

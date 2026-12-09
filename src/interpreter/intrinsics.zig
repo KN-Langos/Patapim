@@ -11,27 +11,27 @@ const Span = common.Span;
 // They are looked up only when a name is not defined in any scope,
 // so user definitions with the same name shadow them.
 pub const builtins = std.StaticStringMap(runtime.IntrinsicFunctionValue).initComptime(.{
-    .{ "print", runtime.IntrinsicFunctionValue{ .ptr = print } },
-    .{ "println", runtime.IntrinsicFunctionValue{ .ptr = println } },
+    .{ "print", runtime.IntrinsicFunctionValue{ .name = "print", .ptr = print } },
+    .{ "println", runtime.IntrinsicFunctionValue{ .name = "println", .ptr = println } },
 });
 
 // Methods of arrays, e.g. `a.push(1)`. `len` is a field, see `evalMemberAccess`.
 pub const array_methods = std.StaticStringMap(runtime.IntrinsicFunctionValue).initComptime(.{
-    .{ "push", runtime.IntrinsicFunctionValue{ .ptr = arrayPush } },
+    .{ "push", runtime.IntrinsicFunctionValue{ .name = "push", .ptr = arrayPush } },
 });
 
 // Methods of strings, e.g. `s.trim()`. `len` is a field, see `evalMemberAccess`.
 // Strings are bytes: lengths and indexes count bytes, not characters.
 pub const string_methods = std.StaticStringMap(runtime.IntrinsicFunctionValue).initComptime(.{
-    .{ "contains", runtime.IntrinsicFunctionValue{ .ptr = contains, .params = &.{.String} } },
-    .{ "startsWith", runtime.IntrinsicFunctionValue{ .ptr = startsWith, .params = &.{.String} } },
-    .{ "endsWith", runtime.IntrinsicFunctionValue{ .ptr = endsWith, .params = &.{.String} } },
-    .{ "indexOf", runtime.IntrinsicFunctionValue{ .ptr = indexOf, .params = &.{.String} } },
-    .{ "split", runtime.IntrinsicFunctionValue{ .ptr = split, .params = &.{.String} } },
-    .{ "trim", runtime.IntrinsicFunctionValue{ .ptr = trim, .params = &.{} } },
-    .{ "toUpper", runtime.IntrinsicFunctionValue{ .ptr = toUpper, .params = &.{} } },
-    .{ "toLower", runtime.IntrinsicFunctionValue{ .ptr = toLower, .params = &.{} } },
-    .{ "slice", runtime.IntrinsicFunctionValue{ .ptr = slice, .params = &.{ .Integer, .Integer } } },
+    .{ "contains", runtime.IntrinsicFunctionValue{ .name = "contains", .ptr = contains, .params = &.{.String} } },
+    .{ "startsWith", runtime.IntrinsicFunctionValue{ .name = "startsWith", .ptr = startsWith, .params = &.{.String} } },
+    .{ "endsWith", runtime.IntrinsicFunctionValue{ .name = "endsWith", .ptr = endsWith, .params = &.{.String} } },
+    .{ "indexOf", runtime.IntrinsicFunctionValue{ .name = "indexOf", .ptr = indexOf, .params = &.{.String} } },
+    .{ "split", runtime.IntrinsicFunctionValue{ .name = "split", .ptr = split, .params = &.{.String} } },
+    .{ "trim", runtime.IntrinsicFunctionValue{ .name = "trim", .ptr = trim, .params = &.{} } },
+    .{ "toUpper", runtime.IntrinsicFunctionValue{ .name = "toUpper", .ptr = toUpper, .params = &.{} } },
+    .{ "toLower", runtime.IntrinsicFunctionValue{ .name = "toLower", .ptr = toLower, .params = &.{} } },
+    .{ "slice", runtime.IntrinsicFunctionValue{ .name = "slice", .ptr = slice, .params = &.{ .Integer, .Integer } } },
 });
 
 fn arrayPush(this: ?RuntimeValue, values: []const RuntimeValue, interpreter: *Interpreter, _: Span) Error!RuntimeValue {

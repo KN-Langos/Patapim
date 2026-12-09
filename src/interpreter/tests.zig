@@ -28,6 +28,8 @@ const test_cases = [_]TestCase{
     .{ .src = "println(\"Hello\", 42, true); print(\"a\"); print(\"b\"); println();", .output = "Hello 42 true\nab\n" },
     .{ .src = "println(1.5, 0.25 + 0.25, [1, 2], (1, \"x\"));", .output = "1.5 0.5 [1,2] (1, x)\n" },
     .{ .src = "for (i in 0..3) { println(i); }", .output = "0\n1\n2\n" },
+    // Functions print readably (#180).
+    .{ .src = "fn f(a, b) {} struct P { x, fn get() {} } brr p = P { x: 1 }; println(f, (x) -> {}, println, p.get, [1].push);", .output = "fn f(a, b) fn(x) builtin println fn get() builtin push\n" },
     .{ .src = "brr p = println; p(\"via variable\");", .output = "via variable\n" },
     // User definitions shadow built-ins.
     .{ .src = "brr called = false; fn print(x) { called = true; } print(1);", .expect = &.{.{ "called", "true" }}, .output = "" },

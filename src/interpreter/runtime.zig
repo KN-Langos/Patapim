@@ -92,9 +92,23 @@ pub const RuntimeValue = union(ValueType) {
                 return string.toOwnedSlice();
             },
             .Null => allocator.dupe(u8, "null"),
-            .Function => |function| std.fmt.allocPrint(allocator, "Function with body id {}", .{function.body_id}),
-            .NativeFunction => |native| std.fmt.allocPrint(allocator, "Native function: {s} from library.", .{native.name}),
-            .IntrinsicFunction => |ptr| std.fmt.allocPrint(allocator, "Intrinsic function at {*}", .{ptr.ptr}),
+            .Function => |function| {
+                var string = std.ArrayList(u8).init(allocator);
+                errdefer string.deinit();
+                try string.writer().print("fn{s}{s}(", .{ if (function.name != null) " " else "", function.name orelse "" });
+                for (function.parameter_names, 0..) |name, i| try string.writer().print("{s}{s}", .{ if (i == 0) "" else ", ", name });
+                try string.append(')');
+                return string.toOwnedSlice();
+            },
+            .NativeFunction => |native| {
+                var string = std.ArrayList(u8).init(allocator);
+                errdefer string.deinit();
+                try string.writer().print("native fn {s}(", .{native.name});
+                for (native.parameters, 0..) |param, i| try string.writer().print("{s}{s}", .{ if (i == 0) "" else ", ", param.name });
+                try string.append(')');
+                return string.toOwnedSlice();
+            },
+            .IntrinsicFunction => |builtin| std.fmt.allocPrint(allocator, "builtin {s}", .{builtin.name}),
             .Module => |module| std.fmt.allocPrint(allocator, "module {s}", .{module.path}),
             .Enum => |enum_type| std.fmt.allocPrint(allocator, "enum {s}", .{enum_type.name}),
             .EnumVariant => |variant| std.fmt.allocPrint(allocator, "{s}.{s}", .{ variant.type.name, variant.name() }),
@@ -131,7 +145,9 @@ pub const RuntimeValue = union(ValueType) {
 // It contains the parameters of the function, the body of the function,
 // and the environment in which the function was defined.
 pub const FunctionValue = struct {
+    name: ?[]const u8, // Null for closures.
     parameters: []const Symbol, // The parameters of the function.
+    parameter_names: []const []const u8, // For printing the function.
     body_id: usize, // The function body node.
     environment: *Environment, // The environment in which the function was defined.
     tree: *const ast.Tree, // The tree (file) the function body is in.
@@ -174,6 +190,7 @@ pub const NativeFunctionValue = struct {
 };
 
 pub const IntrinsicFunctionValue = struct {
+    name: []const u8,
     // Called with `this`, the arguments, the interpreter and the call's span (for diagnostics).
     ptr: *const fn (?RuntimeValue, []const RuntimeValue, *Interpreter, common.Span) Interpreter.Error!RuntimeValue,
     // Argument types, checked before the call. `null` accepts any arguments.

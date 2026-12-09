@@ -76,6 +76,7 @@ pub const Lexer = enum(u16) {
     eof_in_character_literal = 14,
     eof_in_escape_sequence = 15,
     unknown_escape_sequence = 16,
+    integer_literal_too_large = 17,
 
     pub const prefix = "L";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .magenta };
@@ -88,6 +89,7 @@ pub const Lexer = enum(u16) {
             .number_must_end_with_digit => .{ .message = "Last character in numeric literal must be a digit.", .label = label, .err = error.InvalidNumberLiteral },
             .invalid_float_literal => .{ .message = "Invalid float literal. If you see this please open an issue on GitHub.", .label = label, .err = error.InvalidNumberLiteral },
             .invalid_integer_literal => .{ .message = "Invalid integer literal. If you see this please open an issue on GitHub.", .label = label, .err = error.InvalidNumberLiteral },
+            .integer_literal_too_large => .{ .message = "Integer literal is too large: integers have 64 bits.", .label = label, .err = error.InvalidNumberLiteral },
             .missing_binary_digits => .{ .message = "Invalid number literal. Expected binary number after '0b'.", .label = label, .err = error.InvalidNumberLiteral },
             .missing_octal_digits => .{ .message = "Invalid number literal. Expected octal number after '0o'.", .label = label, .err = error.InvalidNumberLiteral },
             .missing_hex_digits => .{ .message = "Invalid number literal. Expected hexadecimal number after '0x'.", .label = label, .err = error.InvalidNumberLiteral },
@@ -117,7 +119,7 @@ pub const Parser = enum(u16) {
 
     pub fn info(comptime self: Parser) Info {
         return switch (self) {
-            .invalid_token => .{ .message = "Found invalid token. Expected '{any}' but got '{s}'.", .label = "Found this token.", .err = error.InvalidToken },
+            .invalid_token => .{ .message = "Expected {s}, found {s}{s}{s}.", .label = "Found this token.", .err = error.InvalidToken },
             .expected_statement => .{ .message = "Expected statement, but found something else.", .label = "Found this instead.", .err = error.ExpectedStatement },
             .expected_expression_atom => .{ .message = "Expected an expression atom.", .label = "Found this instead.", .err = error.ExpectedExpressionAtom },
             .empty_parentheses => .{ .message = "Unexpected empty parentheses.", .label = "Found empty parentheses.", .err = error.UnexpectedToken },
