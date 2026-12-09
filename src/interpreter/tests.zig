@@ -19,6 +19,7 @@ const TestCase = struct {
     // Expected error, for errors that don't report a diagnostic (yet).
     err: ?Interpreter.Error = null,
     output: ?[]const u8 = null, // Expected output of `print` / `println`.
+    input: []const u8 = "", // What `input` reads.
     // Call depth limit, lowered for recursion tests: the test binary has a small native stack.
     max_call_depth: ?usize = null,
 };
@@ -26,6 +27,26 @@ const TestCase = struct {
 const test_cases = [_]TestCase{
     // Built-in functions.
     .{ .src = "println(\"Hello\", 42, true); print(\"a\"); print(\"b\"); println();", .output = "Hello 42 true\nab\n" },
+    // len, type, str, int, float, input (#168).
+    .{ .src = "brr a = len(\"hé\"); brr b = len([1, 2]); brr c = len((1, 2, 3)); brr d = len(\"\");", .expect = &.{ .{ "a", "3" }, .{ "b", "2" }, .{ "c", "3" }, .{ "d", "0" } } },
+    .{ .src = "len(5);", .diagnostic = .argument_type_mismatch },
+    .{ .src = "len();", .diagnostic = .argument_count_mismatch },
+    .{ .src = "len(\"a\", \"b\");", .diagnostic = .argument_count_mismatch },
+    .{ .src = "struct P { x, } enum C { R, } println(type(1), type(1.5), type(true), type(\"s\"), type([1]), type((1, 2)), type(null), type(println), type((x) -> {}), type(P { x: 1 }), type(#{ a: 1 }), type(C), type(C.R));", .output = "int float bool string array tuple null function function P struct enum C\n" },
+    .{ .src = "brr a = str(42) + \"!\"; brr b = str([1, \"x\"]); brr c = str(null); brr d = str(\"s\");", .expect = &.{ .{ "a", "42!" }, .{ "b", "[1,x]" }, .{ "c", "null" }, .{ "d", "s" } } },
+    .{ .src = "println(int(3.9), int(-3.9), int(true), int(false), int(\"42\"), int(\"-7\"), int(\"0xff\"), int(\"1_000\"), int(5));", .output = "3 -3 1 0 42 -7 255 1000 5\n" },
+    // Strings that aren't integers and floats out of range give null.
+    .{ .src = "println(int(\"x\"), int(\"\"), int(\" 4\"), int(\"4.5\"), int(1e300), int(-1e300), int(\"99999999999999999999\"));", .output = "null null null null null null null\n" },
+    .{ .src = "int(null);", .diagnostic = .argument_type_mismatch },
+    .{ .src = "brr a = float(2) + 0.5; brr b = float(\"1.5\"); brr c = float(\"1e3\"); brr d = float(\"no\"); brr e = float(0.25);", .expect = &.{ .{ "a", "2.5" }, .{ "b", "1.5" }, .{ "c", "1000" }, .{ "d", "null" }, .{ "e", "0.25" } } },
+    .{ .src = "float(true);", .diagnostic = .argument_type_mismatch },
+    // `input` strips the line ending (also "\r\n") and returns null at the end of the input.
+    .{ .src = "brr name = input(\"Name? \"); brr n = int(input()) * 2; brr last = input(); brr end = input(); println(name, n);", .input = "Ada\r\n21\nno newline", .output = "Name? Ada 42\n", .expect = &.{ .{ "last", "no newline" }, .{ "end", "null" } } },
+    .{ .src = "brr a = input(); brr b = input();", .input = "\n", .expect = &.{ .{ "a", "" }, .{ "b", "null" } } },
+    .{ .src = "input(1);", .diagnostic = .argument_type_mismatch },
+    .{ .src = "input(\"a\", \"b\");", .diagnostic = .argument_count_mismatch },
+    // Built-ins are shadowed by user definitions; type names are not keywords.
+    .{ .src = "fn len(x) { return 7; } brr a = len([1]); brr string = \"s\"; brr int = 3; brr b = int;", .expect = &.{ .{ "a", "7" }, .{ "b", "3" } } },
     .{ .src = "println(1.5, 0.25 + 0.25, [1, 2], (1, \"x\"));", .output = "1.5 0.5 [1,2] (1, x)\n" },
     .{ .src = "for (i in 0..3) { println(i); }", .output = "0\n1\n2\n" },
     // Functions print readably (#180).
@@ -346,6 +367,9 @@ fn runTestCase(comptime case: TestCase) !void {
     defer output.deinit();
     const output_writer = output.writer();
     interpreter.output = output_writer.any();
+    var input = std.io.fixedBufferStream(case.input);
+    const input_reader = input.reader();
+    interpreter.input = input_reader.any();
 
     interpreter.interpret(module) catch |err| {
         const expected = expected_err orelse return err;

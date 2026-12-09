@@ -13,6 +13,12 @@ const Span = common.Span;
 pub const builtins = std.StaticStringMap(runtime.IntrinsicFunctionValue).initComptime(.{
     .{ "print", runtime.IntrinsicFunctionValue{ .name = "print", .ptr = print } },
     .{ "println", runtime.IntrinsicFunctionValue{ .name = "println", .ptr = println } },
+    .{ "input", runtime.IntrinsicFunctionValue{ .name = "input", .ptr = input } },
+    .{ "len", runtime.IntrinsicFunctionValue{ .name = "len", .ptr = len } },
+    .{ "type", runtime.IntrinsicFunctionValue{ .name = "type", .ptr = typeName } },
+    .{ "str", runtime.IntrinsicFunctionValue{ .name = "str", .ptr = str } },
+    .{ "int", runtime.IntrinsicFunctionValue{ .name = "int", .ptr = int } },
+    .{ "float", runtime.IntrinsicFunctionValue{ .name = "float", .ptr = float } },
 });
 
 // Methods of arrays, e.g. `a.push(1)`. `len` is a field, see `evalMemberAccess`.
@@ -114,6 +120,92 @@ pub fn println(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *In
     _ = this;
     try writeValues(interpreter, args, "\n");
     return .Null;
+}
+
+// `input()` or `input(prompt)`: one line from the input, without the line ending.
+// The prompt is printed first, without a newline. `null` at the end of the input.
+fn input(_: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    if (args.len > 1) return interpreter.report(.argument_count_mismatch, span, .{ 1, args.len });
+    if (args.len == 1) {
+        if (args[0] != .String) return typeError(interpreter, span, "a string", args[0]);
+        try writeValues(interpreter, args, "");
+    }
+
+    const stdin = std.io.getStdIn().reader();
+    const reader = interpreter.input orelse stdin.any();
+    const line = reader.readUntilDelimiterOrEofAlloc(interpreter.mem_alloc_arena.allocator(), '\n', std.math.maxInt(usize)) catch
+        return error.InputError;
+    return .{ .String = std.mem.trimRight(u8, line orelse return .Null, "\r") };
+}
+
+// `len(x)`: the length of a string (in bytes), array or tuple, like `x.len`.
+fn len(_: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    try expectOneArgument(interpreter, span, args);
+    return .{ .Integer = @intCast(switch (args[0]) {
+        .String => |string| string.len,
+        .Array => |array| array.items.len,
+        .Tuple => |tuple| tuple.len,
+        else => return typeError(interpreter, span, "a string, array or tuple", args[0]),
+    }) };
+}
+
+// `type(x)`: the name of the value's type, e.g. "int" or the name of its struct.
+fn typeName(_: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    try expectOneArgument(interpreter, span, args);
+    return .{ .String = switch (args[0]) {
+        .Integer => "int",
+        .Float => "float",
+        .Boolean => "bool",
+        .String => "string",
+        .Array => "array",
+        .Tuple => "tuple",
+        .Null => "null",
+        .Function, .NativeFunction, .IntrinsicFunction => "function",
+        .Struct => |value| if (value.type) |struct_type| struct_type.name else "struct",
+        .Enum => "enum",
+        .EnumVariant => |variant| variant.type.name,
+        .Module => "module",
+    } };
+}
+
+// `str(x)`: `x` as a string, exactly as `print` shows it.
+fn str(_: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    try expectOneArgument(interpreter, span, args);
+    if (args[0] == .String) return args[0];
+    return .{ .String = try args[0].toString(interpreter.mem_alloc_arena.allocator()) };
+}
+
+// `int(x)`: an integer from a float (truncated), a boolean or a string ("42", "-7", "0xff").
+// `null` if the string isn't an integer, or the float is out of range.
+fn int(_: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    try expectOneArgument(interpreter, span, args);
+    return switch (args[0]) {
+        .Integer => args[0],
+        .Boolean => |b| .{ .Integer = @intFromBool(b) },
+        // Bounds as floats: -2^63 is exact, 2^63 is the first float too large for an i64.
+        .Float => |f| if (f >= -0x1p63 and f < 0x1p63) .{ .Integer = @intFromFloat(f) } else .Null,
+        .String => |s| if (std.fmt.parseInt(i64, s, 0)) |i| .{ .Integer = i } else |_| .Null,
+        else => typeError(interpreter, span, "a float, bool or string", args[0]),
+    };
+}
+
+// `float(x)`: a float from an integer or a string ("1.5", "-2", "1e3"). `null` if the string isn't a number.
+fn float(_: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    try expectOneArgument(interpreter, span, args);
+    return switch (args[0]) {
+        .Float => args[0],
+        .Integer => |i| .{ .Float = @floatFromInt(i) },
+        .String => |s| if (std.fmt.parseFloat(f64, s)) |f| .{ .Float = f } else |_| .Null,
+        else => typeError(interpreter, span, "an integer or string", args[0]),
+    };
+}
+
+fn expectOneArgument(interpreter: *Interpreter, span: Span, args: []const RuntimeValue) Error!void {
+    if (args.len != 1) return interpreter.report(.argument_count_mismatch, span, .{ 1, args.len });
+}
+
+fn typeError(interpreter: *Interpreter, span: Span, expected: []const u8, got: RuntimeValue) Error {
+    return interpreter.report(.argument_type_mismatch, span, .{ 1, expected, @tagName(got) });
 }
 
 fn writeValues(interpreter: *Interpreter, args: []const RuntimeValue, end: []const u8) Error!void {
