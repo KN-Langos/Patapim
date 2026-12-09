@@ -26,6 +26,8 @@ pub const evalInlineConditional = control_flow.evalInlineConditional;
 pub const evalLoop = control_flow.evalLoop;
 pub const evalWhile = control_flow.evalWhile;
 pub const evalForLoop = control_flow.evalForLoop;
+pub const evalTryCatch = control_flow.evalTryCatch;
+pub const evalThrow = control_flow.evalThrow;
 pub const evalFunctionDefinition = functions.evalFunctionDefinition;
 pub const evalFunctionCall = functions.evalFunctionCall;
 pub const callValue = functions.callValue;
@@ -65,6 +67,8 @@ diagnostic_log: std.ArrayList(reportz.reports.Diagnostic),
 // Loops catch `Break` and `Continue`, function calls catch `Return`.
 // The returned value is stored here while `error.Return` propagates.
 return_value: runtime.RuntimeValue = .Null,
+// The value of the last `throw`, until a `catch` takes it (#170).
+thrown: ?runtime.RuntimeValue = null,
 // Number of loops enclosing the code being evaluated in the current function.
 // Used to reject `break` and `continue` outside of a loop.
 loop_depth: usize = 0,
@@ -293,6 +297,8 @@ pub fn evalNode(self: *Self, node_id: usize, env: *runtime.Environment) Self.Err
         .loop => @call(.never_inline, byId(evalLoop), .{ self, node_id, env }),
         .while_loop => @call(.never_inline, byId(evalWhile), .{ self, node_id, env }),
         .for_loop => @call(.never_inline, byId(evalForLoop), .{ self, node_id, env }),
+        .try_catch => @call(.never_inline, byId(evalTryCatch), .{ self, node_id, env }),
+        .throw_stmt => @call(.never_inline, byId(evalThrow), .{ self, node_id, env }),
         .inline_conditional => byId(evalInlineConditional)(self, node_id, env),
         .struct_decl => @call(.never_inline, byId(evalStructDeclaration), .{ self, node_id, env }),
         .enum_decl => @call(.never_inline, byId(evalEnumDeclaration), .{ self, node_id, env }),

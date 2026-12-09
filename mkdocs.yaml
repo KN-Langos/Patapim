@@ -10,6 +10,7 @@ nav:
       - Comments: syntax/comments.md
       - Conditionals: syntax/conditionals.md
       - Enums: syntax/enums.md
+      - Errors: syntax/errors.md
       - Functions: syntax/functions.md
       - Imports: syntax/imports.md
       - Loops: syntax/loops.md

@@ -193,6 +193,19 @@ const test_cases = [_]TestCase{
     .{ .src = "brr n = 2; brr x = 1 + switch (n) { 1 => 10, 2 => 20, } * 2; brr a = [switch (n) { 2 => \"a\" }]; brr nested = switch (\"hi\") { \"hi\" => switch (n) { 2 => \"in\" } }; brr calls = 0; fn f() { calls += 1; return 2; } brr once = switch (f()) { 1 => 1, 2 => 2 };", .expect = &.{ .{ "x", "41" }, .{ "a", "[a]" }, .{ "nested", "in" }, .{ "calls", "1" }, .{ "once", "2" } } },
     .{ .src = "brr r = switch (9) { 1 => \"one\", else => null };", .expect = &.{.{ "r", "null" }} },
     .{ .src = "brr r = switch (2) { 1 => \"one\" };", .diagnostic = .no_switch_case_matched },
+    // try / catch / throw (#170).
+    .{ .src = "brr m = \"\"; brr c = \"\"; brr v = 1; try { brr x = 1 / 0; } catch (e) { m = e.message; c = e.code; v = e.value; }", .expect = &.{ .{ "m", "Division by zero." }, .{ "c", "I025" }, .{ "v", "null" } } },
+    .{ .src = "fn risky(n) { if (n > 2) { throw \"too big: \" + n; } return n; } brr log = []; try { log.push(risky(1)); log.push(risky(5)); log.push(\"not here\"); } catch (e) { log.push(e.message); log.push(e.code); }", .expect = &.{.{ "log", "[1,too big: 5,null]" }} },
+    .{ .src = "brr v = null; brr m = \"\"; try { throw [1, 2]; } catch (e) { v = e.value; m = e.message; } brr t = \"\"; try { throw 1; } catch (e) { t = type(e); }", .expect = &.{ .{ "v", "[1,2]" }, .{ "m", "[1,2]" }, .{ "t", "struct" } } },
+    // Nested try, rethrowing, and an error in the handler going to the outer catch.
+    .{ .src = "brr r = \"\"; try { try { throw \"inner\"; } catch (e) { throw \"rethrown \" + e.message; } } catch (outer) { r = outer.message; } brr r2 = \"\"; try { try { [][0]; } catch { brr y = 1 / 0; } } catch (e) { r2 = e.code; }", .expect = &.{ .{ "r", "rethrown inner" }, .{ "r2", "I025" } } },
+    // `break`, `continue` and `return` pass through `try`; the catch block runs only on errors.
+    .{ .src = "brr seen = []; for (i in 0..5) { try { if (i == 1) { continue; } if (i == 3) { break; } seen.push(i); } catch { seen.push(\"never\"); } } fn f() { try { return 7; } catch { return 0; } } brr r = f();", .expect = &.{ .{ "seen", "[0,2]" }, .{ "r", "7" } } },
+    // Errors in callbacks, and changes made before the error are kept.
+    .{ .src = "brr count = 0; brr m = \"\"; try { count = 1; [1, 2].map((x) -> { throw \"in map \" + x; }); count = 2; } catch (e) { m = e.message; }", .expect = &.{ .{ "count", "1" }, .{ "m", "in map 1" } } },
+    .{ .src = "brr c = \"\"; try { brr m = #[]; brr x = m[1.5]; } catch (e) { c = e.code; }", .expect = &.{.{ "c", "I047" }} },
+    .{ .src = "throw \"boom\";", .diagnostic = .uncaught_throw },
+    .{ .src = "fn f() { throw 42; } f();", .diagnostic = .uncaught_throw },
     .{ .src = "brr r = 0; switch (1) { }", .expect = &.{.{ "r", "0" }} },
     // Strings, enums, null, Integer == Float; a value of another type just doesn't match.
     .{ .src = "enum C { A, B, } fn f(x) { switch (x) { 1, \"1\" => { return \"one\"; } C.B => { return \"b\"; } null => { return \"null\"; } 2.0 => { return \"two\"; } } return \"none\"; } brr a = f(\"1\"); brr b = f(C.B); brr c = f(null); brr d = f(2); brr e = f(C.A); brr g = f(true);", .expect = &.{ .{ "a", "one" }, .{ "b", "b" }, .{ "c", "null" }, .{ "d", "two" }, .{ "e", "none" }, .{ "g", "none" } } },
