@@ -106,24 +106,24 @@ pub fn evalWhile(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Er
 // Runs one iteration of a for loop. Each iteration has its own loop variable, so closures
 // created in it keep that iteration's value. `scope` holds the loop variable's scope: it is
 // reused by the next iteration unless a closure captured it, which saves an allocation (#186).
-fn evalForIteration(self: *Self, body: usize, env: *runtime.Environment, scope: *?*runtime.Environment, name: []const u8, value: runtime.RuntimeValue) Self.Error!bool {
+fn evalForIteration(self: *Self, body: usize, env: *runtime.Environment, scope: *?*runtime.Environment, symbol: runtime.Symbol, value: runtime.RuntimeValue) Self.Error!bool {
     // A captured scope belongs to the closures now (`captured_envs`); start a new one.
     if (scope.*) |previous| {
         if (previous.captured) scope.* = null;
     }
     if (scope.*) |reused| {
-        reused.values.getPtr(name).?.value = value;
+        reused.entries.items[0].binding.value = value; // The loop variable is its only entry.
     } else {
         const iteration_env = try self.newEnv(env);
         scope.* = iteration_env;
-        try iteration_env.define(name, value, true);
+        try iteration_env.define(symbol, value, true);
     }
     return evalLoopBody(self, body, scope.*.?);
 }
 
 pub fn evalForLoop(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const for_loop = node.kind.for_loop;
-    const for_loop_variable = try self.getIdentifierName(for_loop.binding);
+    const for_loop_variable = try self.symbolOf(for_loop.binding);
 
     const iterable = try self.getNode(for_loop.iterable, node.span);
 

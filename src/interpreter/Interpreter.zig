@@ -41,6 +41,7 @@ pub const evalImport = imports.evalImport;
 allocator: std.mem.Allocator,
 // The tree (file) being evaluated. Calling a function switches to the function's tree,
 // so its body runs, and reports diagnostics, in the file it was defined in.
+// Every tree the interpreter runs must outlive it: symbols are cached per tree (`tree_symbols`).
 tree: *const ast.Tree,
 global_env: runtime.Environment,
 // Runtime values (arrays, strings, tuples, ...) live here for the whole run,
@@ -75,6 +76,16 @@ output: ?std.io.AnyWriter = null,
 program: ?*const Program = null,
 // Imported files that already ran, so each runs only once.
 modules: std.AutoHashMapUnmanaged(*const Program.Module, *const runtime.ModuleValue) = .empty,
+// Interned variable names (#187), and for each tree the symbol of each identifier node,
+// filled in when the identifier is first evaluated. `no_symbol` marks one not seen yet.
+symbols: runtime.Symbols = .{},
+tree_symbols: std.AutoHashMapUnmanaged(*const ast.Tree, []runtime.Symbol) = .empty,
+// The entry of `tree_symbols` for `symbols_tree`, which is `tree` unless the tree just changed.
+symbols_tree: ?*const ast.Tree = null,
+node_symbols: []runtime.Symbol = &.{},
+this_symbol: runtime.Symbol = undefined,
+
+const no_symbol = std.math.maxInt(runtime.Symbol);
 
 pub const Self = @This();
 const LOG = std.log.scoped(.interpreter);
@@ -84,7 +95,7 @@ const LOG = std.log.scoped(.interpreter);
 pub fn init(allocator: std.mem.Allocator, tree: *const ast.Tree) !Self {
     const global_environment = try runtime.Environment.init(allocator, null);
 
-    return Self{
+    var self = Self{
         .allocator = allocator,
         .tree = tree,
         .global_env = global_environment,
@@ -93,6 +104,8 @@ pub fn init(allocator: std.mem.Allocator, tree: *const ast.Tree) !Self {
         .mem_alloc_arena = std.heap.ArenaAllocator.init(allocator),
         .captured_envs = .init(allocator),
     };
+    self.this_symbol = try self.intern("this");
+    return self;
 }
 
 // Deinitializes the interpreter, freeing up resources.
@@ -106,13 +119,50 @@ pub fn deinit(self: *Self) void {
     for (self.captured_envs.items) |env| self.destroyEnv(env);
     self.captured_envs.deinit();
     self.modules.deinit(self.allocator);
+    var symbol_lists = self.tree_symbols.valueIterator();
+    while (symbol_lists.next()) |list| self.allocator.free(list.*);
+    self.tree_symbols.deinit(self.allocator);
+    self.symbols.deinit(self.allocator);
     self.mem_alloc_arena.deinit();
 }
 
+pub fn intern(self: *Self, name: []const u8) Self.Error!runtime.Symbol {
+    return self.symbols.intern(self.allocator, name);
+}
+
+// The symbol of the identifier node `node_id` in the current tree.
+pub fn symbolOf(self: *Self, node_id: usize) Self.Error!runtime.Symbol {
+    if (self.symbols_tree != self.tree or node_id >= self.node_symbols.len) try self.loadTreeSymbols();
+    const symbol = self.node_symbols[node_id];
+    if (symbol != no_symbol) return symbol;
+    const interned = try self.intern(try self.getIdentifierName(node_id));
+    self.node_symbols[node_id] = interned;
+    return interned;
+}
+
+// Switches `node_symbols` to the current tree, making room for all of its nodes.
+fn loadTreeSymbols(self: *Self) Self.Error!void {
+    const len = self.tree.nodes.items.len;
+    const entry = try self.tree_symbols.getOrPut(self.allocator, self.tree);
+    if (!entry.found_existing) entry.value_ptr.* = &.{};
+    if (entry.value_ptr.len < len) {
+        const old_len = entry.value_ptr.len;
+        entry.value_ptr.* = try self.allocator.realloc(entry.value_ptr.*, len);
+        @memset(entry.value_ptr.*[old_len..], no_symbol);
+    }
+    self.symbols_tree = self.tree;
+    self.node_symbols = entry.value_ptr.*;
+}
+
+// The value of the global variable `name`, if it exists.
+pub fn getGlobal(self: *Self, name: []const u8) ?runtime.RuntimeValue {
+    return self.global_env.get(self.symbols.find(name) orelse return null);
+}
+
 // Looks a name up in the scope chain, then among the built-in functions.
-pub fn lookup(env: *const runtime.Environment, name: []const u8) ?runtime.RuntimeValue {
-    if (env.get(name)) |value| return value;
-    if (intrinsics.builtins.getIndex(name)) |i| return .{ .IntrinsicFunction = &intrinsics.builtins.values()[i] };
+pub fn lookup(self: *Self, env: *runtime.Environment, symbol: runtime.Symbol) ?runtime.RuntimeValue {
+    if (env.get(symbol)) |value| return value;
+    if (intrinsics.builtins.getIndex(self.symbols.name(symbol))) |i| return .{ .IntrinsicFunction = &intrinsics.builtins.values()[i] };
     return null;
 }
 
@@ -151,10 +201,9 @@ pub fn markCaptured(self: *Self, env: *runtime.Environment) Self.Error!void {
 pub fn printDebugInfo(self: *Self) !void {
     std.debug.print("\n\n---< Debug Info >---\n\n", .{});
 
-    var it = self.global_env.values.iterator();
-    while (it.next()) |entry| {
-        const key = entry.key_ptr.*;
-        const value = entry.value_ptr.*;
+    for (self.global_env.entries.items) |entry| {
+        const key = self.symbols.name(entry.symbol);
+        const value = entry.binding;
 
         // Optional: if `toString` allocates memory, remember to free it
         const value_str = try value.value.toString(self.allocator);
@@ -237,8 +286,7 @@ pub fn evalNode(self: *Self, node_id: usize, env: *runtime.Environment) Self.Err
         .null_literal => .Null,
         .string_literal => runtime.RuntimeValue{ .String = node.kind.string_literal },
         .identifier => |identifier| {
-            const value = lookup(env, identifier) orelse return self.report(.identifier_not_found, node.span, .{identifier});
-            return value;
+            return self.lookup(env, try self.symbolOf(node_id)) orelse self.report(.identifier_not_found, node.span, .{identifier});
         },
         .assignment => try self.evalAssignment(node, env),
         .binary_operator => try self.evalBinaryExpr(node, env),
@@ -252,29 +300,22 @@ pub fn evalNode(self: *Self, node_id: usize, env: *runtime.Environment) Self.Err
             return try self.evalNode(expr_stmt, env);
         },
         .variable_ref => |variable_ref| {
-            const name = try self.getIdentifierName(variable_ref);
-
-            // Evaluate the variable reference.
-            const value = lookup(env, name) orelse return self.report(.identifier_not_found, node.span, .{name});
-            return value;
+            const symbol = try self.symbolOf(variable_ref);
+            return self.lookup(env, symbol) orelse self.report(.identifier_not_found, node.span, .{self.symbols.name(symbol)});
         },
         .tuple => self.evalTuple(node, env),
         .variable => |variable| {
             // Evaluate the variable declaration.
             const value = try self.copyValue(try self.evalNode(variable.expression, env));
 
-            const name = try self.getIdentifierName(variable.name);
-
-            try self.define(env, name, value, true, self.tree.getNodeUnsafe(variable.name).span);
+            try self.define(env, try self.symbolOf(variable.name), value, true, self.tree.getNodeUnsafe(variable.name).span);
             return value;
         },
         .constant => |constant| {
             // Evaluate the constant declaration.
             const value = try self.copyValue(try self.evalNode(constant.expression, env));
 
-            const name = try self.getIdentifierName(constant.name);
-
-            try self.define(env, name, value, false, self.tree.getNodeUnsafe(constant.name).span);
+            try self.define(env, try self.symbolOf(constant.name), value, false, self.tree.getNodeUnsafe(constant.name).span);
             return value;
         },
         .function_def => self.evalFunctionDefinition(node, env),
@@ -323,9 +364,9 @@ pub fn evalAssignment(self: *Self, node: ast.Node, env: *runtime.Environment) !r
 pub fn assign(self: *Self, target_id: usize, value: runtime.RuntimeValue, span: common.Span, env: *runtime.Environment) Self.Error!void {
     const name_node = self.tree.getNode(target_id) orelse return self.report(.node_not_found, span, .{target_id});
 
-    const name = switch (name_node.kind) {
-        .identifier => try self.getIdentifierName(target_id),
-        .variable_ref => try self.getIdentifierName(name_node.kind.variable_ref),
+    const symbol = switch (name_node.kind) {
+        .identifier => try self.symbolOf(target_id),
+        .variable_ref => try self.symbolOf(name_node.kind.variable_ref),
         .indexed_access => {
             const index = try evalNode(self, name_node.kind.indexed_access.index, env);
             const array = try evalNode(self, name_node.kind.indexed_access.target, env);
@@ -372,17 +413,17 @@ pub fn assign(self: *Self, target_id: usize, value: runtime.RuntimeValue, span: 
         else => return self.report(.invalid_assignment_target, name_node.span, .{@tagName(name_node.kind)}),
     };
 
-    env.set(name, value) catch |err| switch (err) {
-        error.CannotModifyImmutableVariable => return self.report(.assign_to_immutable, span, .{name}),
-        error.UndeclaredVariable => return self.report(.identifier_not_found, span, .{name}),
+    env.set(symbol, value) catch |err| switch (err) {
+        error.CannotModifyImmutableVariable => return self.report(.assign_to_immutable, span, .{self.symbols.name(symbol)}),
+        error.UndeclaredVariable => return self.report(.identifier_not_found, span, .{self.symbols.name(symbol)}),
         else => return err,
     };
 }
 
-// Defines `name` in `env`. Declaring a name twice in the same scope is reported at `span`.
-pub fn define(self: *Self, env: *runtime.Environment, name: []const u8, value: runtime.RuntimeValue, is_mutable: bool, span: common.Span) Self.Error!void {
-    env.define(name, value, is_mutable) catch |err| switch (err) {
-        error.VariableAlreadyDeclared => return self.report(.already_declared, span, .{name}),
+// Defines `symbol` in `env`. Declaring a name twice in the same scope is reported at `span`.
+pub fn define(self: *Self, env: *runtime.Environment, symbol: runtime.Symbol, value: runtime.RuntimeValue, is_mutable: bool, span: common.Span) Self.Error!void {
+    env.define(symbol, value, is_mutable) catch |err| switch (err) {
+        error.VariableAlreadyDeclared => return self.report(.already_declared, span, .{self.symbols.name(symbol)}),
         else => return err,
     };
 }
@@ -418,9 +459,9 @@ pub fn rootBinding(self: *Self, node_id: usize, env: *runtime.Environment) Self.
     while (node.kind == .member_access) node = try self.getNode(node.kind.member_access.target, node.span);
     if (node.kind != .variable_ref) return null;
 
-    const name = try self.getIdentifierName(node.kind.variable_ref);
-    const binding = env.getBinding(name) orelse return null;
-    return .{ .name = name, .binding = binding };
+    const symbol = try self.symbolOf(node.kind.variable_ref);
+    const binding = env.getBinding(symbol) orelse return null;
+    return .{ .name = self.symbols.name(symbol), .binding = binding };
 }
 
 // Gets the identifier name from the AST tree for a given node ID.
