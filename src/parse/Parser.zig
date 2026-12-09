@@ -1363,6 +1363,80 @@ pub fn getPrecedence(op: Token) u8 {
     }
 }
 
+// Test helpers: tests compare the shape of the tree, written as an S-expression, instead of
+// node ids, so they don't break when the parser creates nodes in another order (#57).
+//
+// A node is `(kind field ...)`, with its fields in declaration order: child nodes, `null`
+// for a missing optional child, `[...]` for lists, and the names of enum values. Identifiers
+// and literals are written as themselves: `x`, `42`, `"text"`, `true`.
+const AstWriter = std.ArrayList(u8).Writer;
+
+fn writeAst(tree: *const ast.Tree, id: usize, writer: AstWriter) std.mem.Allocator.Error!void {
+    const node = tree.getNodeUnsafe(id);
+    switch (node.kind) {
+        .identifier => |name| return writer.writeAll(name),
+        .string_literal => |text| return writer.print("\"{s}\"", .{text}),
+        .integer_literal => |value| return writer.print("{d}", .{value}),
+        .float_literal => |value| return writer.print("{d}", .{value}),
+        .boolean_literal => |value| return writer.print("{}", .{value}),
+        .null_literal => return writer.writeAll("null"),
+        inline else => |payload, tag| {
+            try writer.print("({s}", .{@tagName(tag)});
+            const Payload = @TypeOf(payload);
+            if (@typeInfo(Payload) == .@"struct") {
+                inline for (@typeInfo(Payload).@"struct".fields) |field| {
+                    try writer.writeByte(' ');
+                    try writeAstField(tree, @field(payload, field.name), writer);
+                }
+            } else if (Payload != void) {
+                try writer.writeByte(' ');
+                try writeAstField(tree, payload, writer);
+            }
+            try writer.writeByte(')');
+        },
+    }
+}
+
+fn writeAstField(tree: *const ast.Tree, value: anytype, writer: AstWriter) std.mem.Allocator.Error!void {
+    switch (@typeInfo(@TypeOf(value))) {
+        .int => try writeAst(tree, value, writer),
+        .optional => if (value) |inner| try writeAstField(tree, inner, writer) else try writer.writeAll("null"),
+        .pointer => {
+            try writer.writeByte('[');
+            for (value, 0..) |element, i| {
+                if (i != 0) try writer.writeByte(' ');
+                try writeAst(tree, element, writer);
+            }
+            try writer.writeByte(']');
+        },
+        .@"enum" => try writer.writeAll(@tagName(value)),
+        .bool => try writer.print("{}", .{value}),
+        else => @compileError("Unsupported AST field type " ++ @typeName(@TypeOf(value))),
+    }
+}
+
+// Expects node `id` to have the shape `expected` (see `writeAst`) and, if given, the span `span`.
+fn expectAst(tree: *const ast.Tree, id: usize, span: ?[2]usize, expected: []const u8) !void {
+    var actual = std.ArrayList(u8).init(std.testing.allocator);
+    defer actual.deinit();
+    try writeAst(tree, id, actual.writer());
+    try std.testing.expectEqualStrings(expected, actual.items);
+    if (span) |s| try std.testing.expectEqual(common.Span{ .start = s[0], .end = s[1] }, tree.getNodeUnsafe(id).span);
+}
+
+// The child `field` of node `id`, e.g. `child(tree, id, "left")` for a binary operator.
+fn child(tree: *const ast.Tree, id: usize, comptime field: []const u8) usize {
+    switch (tree.getNodeUnsafe(id).kind) {
+        inline else => |payload| {
+            const Payload = @TypeOf(payload);
+            if (comptime (@typeInfo(Payload) == .@"struct" and @hasField(Payload, field))) {
+                const value = @field(payload, field);
+                if (comptime @TypeOf(value) == usize) return value else if (comptime @TypeOf(value) == ?usize) return value.? else unreachable;
+            } else unreachable;
+        },
+    }
+}
+
 test "parseWholeSource method should parse multiple statements" {
     const source =
         \\import "source.brr";
@@ -1381,33 +1455,14 @@ test "parseWholeSource method should parse multiple statements" {
 }
 
 test "Parse `import` statement" {
-    const source =
-        \\import "source.brr";
-        \\import "another.brr" as another;
-    ;
+    const source = "import \"source.brr\"; import \"another.brr\" as another;";
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const import_1 = (try parser.parseMaybeImportStatement()).?;
-    const import_1_node = parser.tree.getNodeUnsafe(import_1);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 20 },
-        .kind = .{ .import = .{
-            .source = 0,
-            .opt_rename = null,
-        } },
-    }, import_1_node);
-
-    const import_2 = (try parser.parseMaybeImportStatement()).?;
-    const import_2_node = parser.tree.getNodeUnsafe(import_2);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 21, .end = 53 },
-        .kind = .{ .import = .{
-            .source = 2,
-            .opt_rename = 3,
-        } },
-    }, import_2_node);
+    try expectAst(tree, (try parser.parseMaybeImportStatement()).?, .{ 0, 20 }, "(import \"source.brr\" null)");
+    try expectAst(tree, (try parser.parseMaybeImportStatement()).?, .{ 21, 53 }, "(import \"another.brr\" another)");
 }
 
 test "Parse function definition statement" {
@@ -1415,17 +1470,9 @@ test "Parse function definition statement" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const fn_id = (try parser.parseMaybeFunctionDefStatement()).?;
-    const fn_node = parser.tree.getNodeUnsafe(fn_id);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 25 },
-        .kind = .{ .function_def = .{
-            .name = 0,
-            .parameters = &.{ 2, 4 },
-            .body = 5,
-        } },
-    }, fn_node);
+    try expectAst(tree, (try parser.parseMaybeFunctionDefStatement()).?, .{ 0, 25 }, "(function_def lorem [(parameter hello) (parameter world)] (code_block []))");
 }
 
 test "Parse return statement" {
@@ -1433,26 +1480,10 @@ test "Parse return statement" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const return_value_id = (try parser.parseMaybeReturnStatement()).?;
-    const return_value_node = parser.tree.getNodeUnsafe(return_value_id);
-
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 10 },
-        .kind = .{ .return_stmt = .{
-            .value = 0,
-        } },
-    }, return_value_node);
-
-    const return_id = (try parser.parseMaybeReturnStatement()).?;
-    const return_node = parser.tree.getNodeUnsafe(return_id);
-
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 11, .end = 18 },
-        .kind = .{ .return_stmt = .{
-            .value = null,
-        } },
-    }, return_node);
+    try expectAst(tree, (try parser.parseMaybeReturnStatement()).?, .{ 0, 10 }, "(return_stmt 42)");
+    try expectAst(tree, (try parser.parseMaybeReturnStatement()).?, .{ 11, 18 }, "(return_stmt null)");
 }
 
 test "Parse variable declaration statement" {
@@ -1460,16 +1491,9 @@ test "Parse variable declaration statement" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const var_id = (try parser.parseMaybeVariableDeclaration()).?;
-    const var_node = parser.tree.getNodeUnsafe(var_id);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 11 },
-        .kind = .{ .variable = .{
-            .name = 0,
-            .expression = 1,
-        } },
-    }, var_node);
+    try expectAst(tree, (try parser.parseMaybeVariableDeclaration()).?, .{ 0, 11 }, "(variable x 42)");
 }
 
 test "Parse constant declaration statement" {
@@ -1477,16 +1501,9 @@ test "Parse constant declaration statement" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const const_id = (try parser.parseMaybeConstantDeclaration()).?;
-    const const_node = parser.tree.getNodeUnsafe(const_id);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 13 },
-        .kind = .{ .constant = .{
-            .name = 0,
-            .expression = 1,
-        } },
-    }, const_node);
+    try expectAst(tree, (try parser.parseMaybeConstantDeclaration()).?, .{ 0, 13 }, "(constant X 42)");
 }
 
 test "Parse native function declaration statement" {
@@ -1494,17 +1511,9 @@ test "Parse native function declaration statement" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const fn_id = (try parser.parseMaybeNativeFunctionDeclStatement()).?;
-    const fn_node = parser.tree.getNodeUnsafe(fn_id);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 39 },
-        .kind = .{ .native_function_decl = .{
-            .abi = 0,
-            .name = 1,
-            .parameters = &.{ 3, 5 },
-        } },
-    }, fn_node);
+    try expectAst(tree, (try parser.parseMaybeNativeFunctionDeclStatement()).?, .{ 0, 39 }, "(native_function_decl \"C\" lorem [(native_parameter hello Int) (native_parameter world Unknown)])");
 }
 
 test "Parse struct declaration statement" {
@@ -1517,16 +1526,8 @@ test "Parse struct declaration statement" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
-    const structure = (try parser.parseMaybeStructDeclStatement()).?;
-    const struct_node = parser.tree.getNodeUnsafe(structure);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 65 },
-        .kind = .{ .struct_decl = .{
-            .name = 0,
-            .fields = &.{ 1, 2 },
-            .decls = &.{9},
-        } },
-    }, struct_node);
+
+    try expectAst(&parser.tree, (try parser.parseMaybeStructDeclStatement()).?, .{ 0, 65 }, "(struct_decl Foo [patapim sahur] [(function_def lorem [(parameter hello) (parameter world)] (code_block []))])");
 }
 
 test "Parse enum declaration statement" {
@@ -1539,16 +1540,7 @@ test "Parse enum declaration statement" {
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
 
-    const enumeration = (try parser.parseMaybeEnumDeclStatement()).?;
-    const enum_node = parser.tree.getNodeUnsafe(enumeration);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 46 },
-        .kind = .{ .enum_decl = .{
-            .name = 0,
-            .variants = &.{ 1, 2, 3 },
-            .decls = &.{},
-        } },
-    }, enum_node);
+    try expectAst(&parser.tree, (try parser.parseMaybeEnumDeclStatement()).?, .{ 0, 46 }, "(enum_decl Foo [PATAPIM SAHUR HELLO_WORLD] [])");
 }
 
 test "Parse struct literal expression" {
@@ -1556,16 +1548,9 @@ test "Parse struct literal expression" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const literal = try parser.parseExpression();
-    const struct_node = parser.tree.getNodeUnsafe(literal);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 37 },
-        .kind = .{ .struct_literal = .{
-            .target = 1,
-            .fields = &.{ 4, 7 },
-        } },
-    }, struct_node);
+    try expectAst(tree, try parser.parseExpression(), .{ 0, 37 }, "(struct_literal (variable_ref Person) [(field_def name \"Patapim\") (field_def age 321)])");
 }
 
 test "Parse tuples (single)" {
@@ -1573,15 +1558,9 @@ test "Parse tuples (single)" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const tuple = try parser.parseExpression();
-    const tuple_node = parser.tree.getNodeUnsafe(tuple);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 4 },
-        .kind = .{ .tuple = .{
-            .expressions = &.{1},
-        } },
-    }, tuple_node);
+    try expectAst(tree, try parser.parseExpression(), .{ 0, 4 }, "(tuple [(variable_ref a)])");
 }
 
 test "Parse tuples (multiple)" {
@@ -1589,15 +1568,9 @@ test "Parse tuples (multiple)" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const tuple = try parser.parseExpression();
-    const tuple_node = parser.tree.getNodeUnsafe(tuple);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 7 },
-        .kind = .{ .tuple = .{
-            .expressions = &.{ 1, 3, 5 },
-        } },
-    }, tuple_node);
+    try expectAst(tree, try parser.parseExpression(), .{ 0, 7 }, "(tuple [(variable_ref a) (variable_ref b) (variable_ref c)])");
 }
 
 test "Parse tuples (multiple with inside tuple)" {
@@ -1605,15 +1578,9 @@ test "Parse tuples (multiple with inside tuple)" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const tuple = try parser.parseExpression();
-    const tuple_node = parser.tree.getNodeUnsafe(tuple);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 12 },
-        .kind = .{ .tuple = .{
-            .expressions = &.{ 1, 3, 8 },
-        } },
-    }, tuple_node);
+    try expectAst(tree, try parser.parseExpression(), .{ 0, 12 }, "(tuple [(variable_ref a) (variable_ref b) (tuple [(variable_ref c) (variable_ref d)])])");
 }
 
 test "Parse no-parameter closure" {
@@ -1621,16 +1588,9 @@ test "Parse no-parameter closure" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const closure = try parser.parseExpression();
-    const closure_node = parser.tree.getNodeUnsafe(closure);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 20 },
-        .kind = .{ .closure = .{
-            .parameters = &.{},
-            .body = 2,
-        } },
-    }, closure_node);
+    try expectAst(tree, try parser.parseExpression(), .{ 0, 20 }, "(closure [] (code_block [(return_stmt 10)]))");
 }
 
 test "Parse closure with parameters" {
@@ -1681,16 +1641,9 @@ test "Parse anonymous struct literal expression" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const literal = try parser.parseExpression();
-    const struct_node = parser.tree.getNodeUnsafe(literal);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 31 },
-        .kind = .{ .struct_literal = .{
-            .target = null,
-            .fields = &.{ 2, 5 },
-        } },
-    }, struct_node);
+    try expectAst(tree, try parser.parseExpression(), .{ 0, 31 }, "(struct_literal null [(field_def name \"Patapim\") (field_def age 321)])");
 }
 
 test "Parse simple loop statement" {
@@ -1698,19 +1651,9 @@ test "Parse simple loop statement" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const expr_id = (try parser.parseMaybeLoop()).?;
-    const expr_node = parser.tree.getNode(expr_id).?;
-
-    // Root node: loop
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = source.len },
-        .kind = .{
-            .loop = .{
-                .body = 0,
-            },
-        },
-    }, expr_node);
+    try expectAst(tree, (try parser.parseMaybeLoop()).?, .{ 0, source.len }, "(loop (code_block []))");
 }
 
 test "Parse simple while loop statement" {
@@ -1718,20 +1661,9 @@ test "Parse simple while loop statement" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const expr_id = (try parser.parseMaybeWhileLoop()).?;
-    const expr_node = parser.tree.getNode(expr_id).?;
-
-    // Root node: while_loop
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = source.len },
-        .kind = .{
-            .while_loop = .{
-                .condition = 3,
-                .body = 4,
-            },
-        },
-    }, expr_node);
+    try expectAst(tree, (try parser.parseMaybeWhileLoop()).?, .{ 0, source.len }, "(while_loop (binary_operator (variable_ref abc) GREATER_THAN 10) (code_block []) false)");
 }
 
 test "Parse do-while loop statement" {
@@ -1740,12 +1672,7 @@ test "Parse do-while loop statement" {
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
 
-    const expr_id = (try parser.parseMaybeDoWhileLoop()).?;
-    const expr_node = parser.tree.getNode(expr_id).?;
-    try std.testing.expectEqual(ast.Node{
-        .span = .{ .start = 0, .end = source.len },
-        .kind = .{ .while_loop = .{ .condition = 4, .body = 0, .do_while = true } },
-    }, expr_node);
+    try expectAst(&parser.tree, (try parser.parseMaybeDoWhileLoop()).?, .{ 0, source.len }, "(while_loop (binary_operator (variable_ref abc) GREATER_THAN 10) (code_block []) true)");
 
     // `while (...)` and `;` are required after the body.
     for ([_][]const u8{ "do {}", "do {} while(x)", "do {} (x);" }) |bad| {
@@ -1810,21 +1737,9 @@ test "Parse simple for loop statement" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const expr_id = (try parser.parseMaybeForLoop()).?;
-    const expr_node = parser.tree.getNode(expr_id).?;
-
-    // Root node: for_loop
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = source.len },
-        .kind = .{
-            .for_loop = .{
-                .binding = 0,
-                .iterable = 3,
-                .body = 4,
-            },
-        },
-    }, expr_node);
+    try expectAst(tree, (try parser.parseMaybeForLoop()).?, .{ 0, source.len }, "(for_loop i (binary_operator 1 RANGE 10) (code_block []))");
 }
 
 test "Parse break statement" {
@@ -1832,26 +1747,10 @@ test "Parse break statement" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const break_id = (try parser.parseMaybeBreakStatement()).?;
-    const break_node = parser.tree.getNodeUnsafe(break_id);
-
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 6 },
-        .kind = .{
-            .break_stmt = {},
-        },
-    }, break_node);
-
-    const continue_id = (try parser.parseMaybeContinueStatement()).?;
-    const continue_node = parser.tree.getNodeUnsafe(continue_id);
-
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 6, .end = source.len },
-        .kind = .{
-            .continue_stmt = {},
-        },
-    }, continue_node);
+    try expectAst(tree, (try parser.parseMaybeBreakStatement()).?, .{ 0, 6 }, "(break_stmt)");
+    try expectAst(tree, (try parser.parseMaybeContinueStatement()).?, .{ 6, source.len }, "(continue_stmt)");
 }
 
 test "Parse conditional statement chain" {
@@ -1859,46 +1758,14 @@ test "Parse conditional statement chain" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
     const if_id = (try parser.parseMaybeConditionalStatement()).?;
-    const if_node = parser.tree.getNodeUnsafe(if_id);
-
-    const expected = ast.Node{
-        .span = .{ .start = 0, .end = source.len },
-        .kind = .{
-            .conditional = .{
-                .condition = 1, // "a"
-                .body = 2, // "{}"
-                .else_conditional = 8, // points to the else-if conditional
-            },
-        },
-    };
-
-    try std.testing.expectEqualDeep(expected, if_node);
-
-    const else_if_node = parser.tree.getNodeUnsafe(8);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 10, .end = source.len },
-        .kind = .{
-            .conditional = .{
-                .condition = 4, // "b"
-                .body = 5, // "{}"
-                .else_conditional = 7, // final else
-            },
-        },
-    }, else_if_node);
-
-    const else_node = parser.tree.getNodeUnsafe(7);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 25, .end = source.len },
-        .kind = .{
-            .conditional = .{
-                .condition = null, // else block
-                .body = 6, // "{}"
-                .else_conditional = null,
-            },
-        },
-    }, else_node);
+    try expectAst(tree, if_id, .{ 0, source.len }, "(conditional (variable_ref a) (code_block []) (conditional (variable_ref b) (code_block []) (conditional null (code_block []) null)))");
+    // Each `else` starts at its own `else` keyword.
+    const else_if = child(tree, if_id, "else_conditional");
+    try std.testing.expectEqual(common.Span{ .start = 10, .end = source.len }, tree.getNodeUnsafe(else_if).span);
+    try std.testing.expectEqual(common.Span{ .start = 25, .end = source.len }, tree.getNodeUnsafe(child(tree, else_if, "else_conditional")).span);
 }
 
 test "Parse inline conditional expression" {
@@ -1906,20 +1773,9 @@ test "Parse inline conditional expression" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const expr_id = try parser.parseExpression();
-    const expr_node = parser.tree.getNodeUnsafe(expr_id);
-
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = source.len },
-        .kind = .{
-            .inline_conditional = .{
-                .condition = 1, // index of node "x"
-                .then_expr = 2, // index of node 1
-                .else_expr = 3, // index of node 2
-            },
-        },
-    }, expr_node);
+    try expectAst(tree, try parser.parseExpression(), .{ 0, source.len }, "(inline_conditional (variable_ref x) 1 2)");
 }
 
 test "Parse code block" {
@@ -1927,13 +1783,9 @@ test "Parse code block" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const block = try parser.parseCodeBlock();
-    const block_node = parser.tree.getNodeUnsafe(block);
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 21 },
-        .kind = .{ .code_block = &.{1} },
-    }, block_node);
+    try expectAst(tree, try parser.parseCodeBlock(), .{ 0, 21 }, "(code_block [(import \"hello.brr\" null)])");
 }
 
 test "Parse broken simple addition expression expecting error" {
@@ -1993,36 +1845,12 @@ test "Parse simple addition expression" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    // Parse the expression
-    const expr_id = try parser.parseExpression();
-    const expr_node = parser.tree.getNode(expr_id).?;
-
-    // Verify root node structure
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 5 },
-        .kind = .{
-            .binary_operator = .{
-                .left = 0, // Left operand ID
-                .operator = .ADD,
-                .right = 1, // Right operand ID
-            },
-        },
-    }, expr_node);
-
-    // Verify left operand (first '2')
-    const left_node = parser.tree.getNode(expr_node.kind.binary_operator.left).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 1 },
-        .kind = .{ .integer_literal = 2 },
-    }, left_node);
-
-    // Verify right operand (second '2')
-    const right_node = parser.tree.getNode(expr_node.kind.binary_operator.right).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 4, .end = 5 },
-        .kind = .{ .integer_literal = 2 },
-    }, right_node);
+    const id = try parser.parseExpression();
+    try expectAst(tree, id, .{ 0, 5 }, "(binary_operator 2 ADD 2)");
+    try expectAst(tree, child(tree, id, "left"), .{ 0, 1 }, "2");
+    try expectAst(tree, child(tree, id, "right"), .{ 4, 5 }, "2");
 }
 
 test "Parse expression with parentheses" {
@@ -2030,67 +1858,17 @@ test "Parse expression with parentheses" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    // Parse the expression
-    const expr_id = try parser.parseExpression();
-    const expr_node = parser.tree.getNode(expr_id).?;
-
-    // Root node: *
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 11 },
-        .kind = .{
-            .binary_operator = .{
-                .left = 3,
-                .operator = .MULTIPLY,
-                .right = 4,
-            },
-        },
-    }, expr_node);
-
-    // Left operand: (2 + 3)
-    const left_mul = parser.tree.getNode(3).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 7 },
-        .kind = .{
-            .expression_group = .{
-                .expression = 2,
-            },
-        },
-    }, left_mul);
-
-    // Inside parentheses: 2 + 3
-    const in_brackets = parser.tree.getNode(2).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 1, .end = 6 },
-        .kind = .{
-            .binary_operator = .{
-                .left = 0,
-                .operator = .ADD,
-                .right = 1,
-            },
-        },
-    }, in_brackets);
-
-    // Right operand: 4
-    const right_mul = parser.tree.getNode(4).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 10, .end = 11 },
-        .kind = .{ .integer_literal = 4 },
-    }, right_mul);
-
-    // Left operand of +
-    const left_add = parser.tree.getNode(0).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 1, .end = 2 },
-        .kind = .{ .integer_literal = 2 },
-    }, left_add);
-
-    // Right operand of +
-    const right_add = parser.tree.getNode(1).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 5, .end = 6 },
-        .kind = .{ .integer_literal = 3 },
-    }, right_add);
+    const id = try parser.parseExpression();
+    try expectAst(tree, id, .{ 0, 11 }, "(binary_operator (expression_group (binary_operator 2 ADD 3)) MULTIPLY 4)");
+    const group = child(tree, id, "left");
+    try expectAst(tree, group, .{ 0, 7 }, "(expression_group (binary_operator 2 ADD 3))");
+    const sum = child(tree, group, "expression");
+    try expectAst(tree, sum, .{ 1, 6 }, "(binary_operator 2 ADD 3)");
+    try expectAst(tree, child(tree, sum, "left"), .{ 1, 2 }, "2");
+    try expectAst(tree, child(tree, sum, "right"), .{ 5, 6 }, "3");
+    try expectAst(tree, child(tree, id, "right"), .{ 10, 11 }, "4");
 }
 
 test "Parse complex expression with operators" {
@@ -2098,227 +1876,43 @@ test "Parse complex expression with operators" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const expr_id = try parser.parseExpression();
-    const expr_node = parser.tree.getNode(expr_id).?;
+    const id = try parser.parseExpression();
+    try expectAst(tree, id, .{ 0, source.len }, "(binary_operator " ++
+        "(binary_operator (unary_operator SUBTRACT 2) EQ_EQ (binary_operator (binary_operator 8 MULTIPLY 4) DIVIDE (expression_group (binary_operator 2 ADD (unary_operator INCREMENT (variable_ref abc)))))) " ++
+        "LOGICAL_OR " ++
+        "(binary_operator (variable_ref a) GREATER_THAN (binary_operator (unary_operator BITWISE_NOT (variable_ref b)) ADD 3)))");
 
-    // IDs assigned in order:
-    //
-    // 0: integer_literal 2
-    // 1: unary_operator -2
-    // 2: integer_literal 8
-    // 3: integer_literal 4
-    // 4: binary_operator 8 * 4
-    // 5: integer_literal 2
-    // 6: identifier "abc"
-    // 7: unary_operator abc++
-    // 8: binary_operator 2 + abc++
-    // 9: brackets (2 + abc++)
-    // 10: binary_operator (8*4) / (2 + abc++)
-    // 11: binary_operator (-2) == (...)
-    // 12: identifier "a"
-    // 13: unary_operator ~b
-    // 14: identifier "b"
-    // 15: binary_operator (~b) + 3
-    // 16: integer_literal 3
-    // 17: binary_operator a > (...)
-    // 18: binary_operator (...) || (...)
-
-    //
-    // Now we validate from the top down:
-    //
-
-    // Top: OR
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = source.len },
-        .kind = .{
-            .binary_operator = .{
-                .left = 12,
-                .operator = .LOGICAL_OR,
-                .right = 20,
-            },
-        },
-    }, expr_node);
-
-    // Left of OR: ==
-    const eq_node = parser.tree.getNode(12).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 25 },
-        .kind = .{
-            .binary_operator = .{
-                .left = 1,
-                .operator = .EQ_EQ,
-                .right = 11,
-            },
-        },
-    }, eq_node);
-
-    // Right of OR: >
-    const gt_node = parser.tree.getNode(20).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 29, .end = 39 },
-        .kind = .{
-            .binary_operator = .{
-                .left = 14,
-                .operator = .GREATER_THAN,
-                .right = 19,
-            },
-        },
-    }, gt_node);
-
-    // Left operand of ==
-    const minus2 = parser.tree.getNode(1).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 2 },
-        .kind = .{
-            .unary_operator = .{
-                .operator = .SUBTRACT,
-                .operand = 0,
-            },
-        },
-    }, minus2);
-
-    // literal 2
-    const lit2 = parser.tree.getNode(0).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 1, .end = 2 },
-        .kind = .{ .integer_literal = 2 },
-    }, lit2);
-
-    // Right operand of ==
-    const div_node = parser.tree.getNode(11).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 6, .end = 25 },
-        .kind = .{
-            .binary_operator = .{
-                .left = 4,
-                .operator = .DIVIDE,
-                .right = 10,
-            },
-        },
-    }, div_node);
-
-    // 8 * 4
-    const mul_node = parser.tree.getNode(4).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 6, .end = 11 },
-        .kind = .{
-            .binary_operator = .{
-                .left = 2,
-                .operator = .MULTIPLY,
-                .right = 3,
-            },
-        },
-    }, mul_node);
-
-    // 8 literal
-    const lit8 = parser.tree.getNode(2).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 6, .end = 7 },
-        .kind = .{ .integer_literal = 8 },
-    }, lit8);
-
-    // 4 literal
-    const lit4 = parser.tree.getNode(3).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 10, .end = 11 },
-        .kind = .{ .integer_literal = 4 },
-    }, lit4);
-
-    // (2 + abc++)
-    const plus_node_in_brackets = parser.tree.getNode(10).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 14, .end = 25 },
-        .kind = .{
-            .expression_group = .{
-                .expression = 9,
-            },
-        },
-    }, plus_node_in_brackets);
-
-    const plus_node = parser.tree.getNode(9).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 15, .end = 24 },
-        .kind = .{
-            .binary_operator = .{
-                .left = 5,
-                .operator = .ADD,
-                .right = 8,
-            },
-        },
-    }, plus_node);
-
-    // literal 2
-    const lit2b = parser.tree.getNode(5).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 15, .end = 16 },
-        .kind = .{ .integer_literal = 2 },
-    }, lit2b);
-
-    // abc++
-    const inc_node = parser.tree.getNode(8).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 19, .end = 24 },
-        .kind = .{
-            .unary_operator = .{
-                .operator = .INCREMENT,
-                .operand = 7,
-            },
-        },
-    }, inc_node);
-
-    // abc identifier
-    const id_abc = parser.tree.getNode(6).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 19, .end = 22 },
-        .kind = .{ .identifier = "abc" },
-    }, id_abc);
-
-    // Left of >: a
-    const id_a = parser.tree.getNode(13).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 29, .end = 30 },
-        .kind = .{ .identifier = "a" },
-    }, id_a);
-
-    // (~b) + 3
-    const plus_b3 = parser.tree.getNode(19).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 33, .end = 39 },
-        .kind = .{
-            .binary_operator = .{
-                .left = 17,
-                .operator = .ADD,
-                .right = 18,
-            },
-        },
-    }, plus_b3);
-
-    // ~b
-    const not_b = parser.tree.getNode(17).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 33, .end = 35 },
-        .kind = .{
-            .unary_operator = .{
-                .operator = .BITWISE_NOT,
-                .operand = 16,
-            },
-        },
-    }, not_b);
-
-    // identifier b
-    const id_b = parser.tree.getNode(15).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 34, .end = 35 },
-        .kind = .{ .identifier = "b" },
-    }, id_b);
-
-    // 3 literal
-    const lit3 = parser.tree.getNode(18).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 38, .end = 39 },
-        .kind = .{ .integer_literal = 3 },
-    }, lit3);
+    // Spans, from the top down.
+    const eq = child(tree, id, "left");
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = 25 }, tree.getNodeUnsafe(eq).span);
+    const minus = child(tree, eq, "left");
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = 2 }, tree.getNodeUnsafe(minus).span);
+    try std.testing.expectEqual(common.Span{ .start = 1, .end = 2 }, tree.getNodeUnsafe(child(tree, minus, "operand")).span);
+    const div = child(tree, eq, "right");
+    try std.testing.expectEqual(common.Span{ .start = 6, .end = 25 }, tree.getNodeUnsafe(div).span);
+    const mul = child(tree, div, "left");
+    try std.testing.expectEqual(common.Span{ .start = 6, .end = 11 }, tree.getNodeUnsafe(mul).span);
+    try std.testing.expectEqual(common.Span{ .start = 6, .end = 7 }, tree.getNodeUnsafe(child(tree, mul, "left")).span);
+    try std.testing.expectEqual(common.Span{ .start = 10, .end = 11 }, tree.getNodeUnsafe(child(tree, mul, "right")).span);
+    const group = child(tree, div, "right");
+    try std.testing.expectEqual(common.Span{ .start = 14, .end = 25 }, tree.getNodeUnsafe(group).span);
+    const plus = child(tree, group, "expression");
+    try std.testing.expectEqual(common.Span{ .start = 15, .end = 24 }, tree.getNodeUnsafe(plus).span);
+    try std.testing.expectEqual(common.Span{ .start = 15, .end = 16 }, tree.getNodeUnsafe(child(tree, plus, "left")).span);
+    const inc = child(tree, plus, "right");
+    try std.testing.expectEqual(common.Span{ .start = 19, .end = 24 }, tree.getNodeUnsafe(inc).span);
+    try std.testing.expectEqual(common.Span{ .start = 19, .end = 22 }, tree.getNodeUnsafe(child(tree, inc, "operand")).span);
+    const gt = child(tree, id, "right");
+    try std.testing.expectEqual(common.Span{ .start = 29, .end = 39 }, tree.getNodeUnsafe(gt).span);
+    try std.testing.expectEqual(common.Span{ .start = 29, .end = 30 }, tree.getNodeUnsafe(child(tree, gt, "left")).span);
+    const plus3 = child(tree, gt, "right");
+    try std.testing.expectEqual(common.Span{ .start = 33, .end = 39 }, tree.getNodeUnsafe(plus3).span);
+    const not_b = child(tree, plus3, "left");
+    try std.testing.expectEqual(common.Span{ .start = 33, .end = 35 }, tree.getNodeUnsafe(not_b).span);
+    try std.testing.expectEqual(common.Span{ .start = 34, .end = 35 }, tree.getNodeUnsafe(child(tree, not_b, "operand")).span);
+    try std.testing.expectEqual(common.Span{ .start = 38, .end = 39 }, tree.getNodeUnsafe(child(tree, plus3, "right")).span);
 }
 
 test "Parse assignment" {
@@ -2326,67 +1920,16 @@ test "Parse assignment" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    // Parse the expression
-    const expr_id = try parser.parseExpression();
-    const expr_node = parser.tree.getNode(expr_id).?;
-
-    // Root node: assignment '+='
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 10 },
-        .kind = .{
-            .assignment = .{
-                .target = 1,
-                .value = 6,
-            },
-        },
-    }, expr_node);
-
-    // target of '+=': identifier 'a'
-    const target_add_assign = parser.tree.getNode(0).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 1 },
-        .kind = .{ .identifier = "a" },
-    }, target_add_assign);
-
-    // value of '+=': assignment '=' and later '+'
-    const value_add_assign = parser.tree.getNode(6).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 10 },
-        .kind = .{
-            .binary_operator = .{
-                .left = 1,
-                .operator = .ADD,
-                .right = 5,
-            },
-        },
-    }, value_add_assign);
-
-    // Left operand of '+='
-    const value_add_assign_expr = parser.tree.getNode(5).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 5, .end = 10 },
-        .kind = .{
-            .assignment = .{
-                .target = 3,
-                .value = 4,
-            },
-        },
-    }, value_add_assign_expr);
-
-    // target of '=': identifier 'b'
-    const target_assign = parser.tree.getNode(2).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 5, .end = 6 },
-        .kind = .{ .identifier = "b" },
-    }, target_assign);
-
-    // value of '=': integer literal 2
-    const value_assign = parser.tree.getNode(4).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 9, .end = 10 },
-        .kind = .{ .integer_literal = 2 },
-    }, value_assign);
+    // `a += x` is `a = a + x`, and assignment is right-associative.
+    const id = try parser.parseExpression();
+    try expectAst(tree, id, .{ 0, 10 }, "(assignment (variable_ref a) (binary_operator (variable_ref a) ADD (assignment (variable_ref b) 2)))");
+    try expectAst(tree, child(tree, id, "value"), .{ 0, 10 }, "(binary_operator (variable_ref a) ADD (assignment (variable_ref b) 2))");
+    const inner = child(tree, child(tree, id, "value"), "right");
+    try expectAst(tree, inner, .{ 5, 10 }, "(assignment (variable_ref b) 2)");
+    try expectAst(tree, child(tree, inner, "target"), .{ 5, 6 }, "(variable_ref b)");
+    try expectAst(tree, child(tree, inner, "value"), .{ 9, 10 }, "2");
 }
 
 // This test is split up for readability and maintanance purposes.
@@ -2395,44 +1938,13 @@ test "Parse indexed access postfix expression" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const expr_id = try parser.parseExpression();
-    const expr_node = parser.tree.getNode(expr_id).?;
-
-    // postfix [3] on member_access .b
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 12 },
-        .kind = .{
-            .indexed_access = .{
-                .target = 7,
-                .index = 8,
-            },
-        },
-    }, expr_node);
-
-    // member_access .b applied to indexed_access [2]
-    const member_b = parser.tree.getNode(7).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 9 },
-        .kind = .{
-            .member_access = .{
-                .target = 5, // indexed_access [2]
-                .member = 6, // identifier b
-            },
-        },
-    }, member_b);
-
-    // indexed_access [2] applied to indexed_access [1]
-    const indexed_2 = parser.tree.getNode(5).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 7 },
-        .kind = .{
-            .indexed_access = .{
-                .target = 3, // indexed_access [1]
-                .index = 4, // indexed_access [2]
-            },
-        },
-    }, indexed_2);
+    const id = try parser.parseExpression();
+    try expectAst(tree, id, .{ 0, 12 }, "(indexed_access (member_access (indexed_access (indexed_access (variable_ref a) 1) 2) b) 3)");
+    const member = child(tree, id, "target");
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = 9 }, tree.getNodeUnsafe(member).span);
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = 7 }, tree.getNodeUnsafe(child(tree, member, "target")).span);
 }
 
 test "Parse complex postfix expression" {
@@ -2440,108 +1952,25 @@ test "Parse complex postfix expression" {
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const expr_id = try parser.parseExpression();
-    const expr_node = parser.tree.getNode(expr_id).?;
-
-    // postfix ++ on member_access ( .j )
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 19 },
-        .kind = .{
-            .unary_operator = .{
-                .operator = .INCREMENT,
-                .operand = 9, // member_access .j
-            },
-        },
-    }, expr_node);
-
-    // member_access .j applied to function_call ghi()
-    const member_j = parser.tree.getNode(9).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 17 },
-        .kind = .{
-            .member_access = .{
-                .target = 7, // function_call ghi()
-                .member = 8, // identifier j
-            },
-        },
-    }, member_j);
-
-    // identifier j
-    const ident_j = parser.tree.getNode(8).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 16, .end = 17 },
-        .kind = .{ .identifier = "j" },
-    }, ident_j);
-
-    // function_call ghi()
-    const func_ghi = parser.tree.getNode(7).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 15 },
-        .kind = .{
-            .function_call = .{
-                .target = 6, // member_access .ghi
-                .arguments = &[_]usize{},
-            },
-        },
-    }, func_ghi);
-
-    // member_access .ghi applied to member_access .def
-    const member_ghi = parser.tree.getNode(6).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 13 },
-        .kind = .{
-            .member_access = .{
-                .target = 4, // member_access .def
-                .member = 5, // identifier ghi
-            },
-        },
-    }, member_ghi);
-
-    // identifier ghi
-    const ident_ghi = parser.tree.getNode(5).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 10, .end = 13 },
-        .kind = .{ .identifier = "ghi" },
-    }, ident_ghi);
-
-    // member_access .def applied to function_call abc()
-    const member_def = parser.tree.getNode(4).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 9 },
-        .kind = .{
-            .member_access = .{
-                .target = 2, // function_call abc()
-                .member = 3, // identifier def
-            },
-        },
-    }, member_def);
-
-    // identifier def
-    const ident_def = parser.tree.getNode(3).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 6, .end = 9 },
-        .kind = .{ .identifier = "def" },
-    }, ident_def);
-
-    // function_call abc()
-    const func_abc = parser.tree.getNode(2).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 5 },
-        .kind = .{
-            .function_call = .{
-                .target = 1, // identifier abc
-                .arguments = &[_]usize{},
-            },
-        },
-    }, func_abc);
-
-    // identifier abc
-    const ident_abc = parser.tree.getNode(0).?;
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 3 },
-        .kind = .{ .identifier = "abc" },
-    }, ident_abc);
+    const id = try parser.parseExpression();
+    try expectAst(tree, id, .{ 0, 19 }, "(unary_operator INCREMENT (member_access (function_call (member_access (member_access (function_call (variable_ref abc) []) def) ghi) []) j))");
+    // Each postfix expression starts where `abc` starts and ends after its own suffix.
+    const j = child(tree, id, "operand");
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = 17 }, tree.getNodeUnsafe(j).span);
+    try std.testing.expectEqual(common.Span{ .start = 16, .end = 17 }, tree.getNodeUnsafe(child(tree, j, "member")).span);
+    const ghi_call = child(tree, j, "target");
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = 15 }, tree.getNodeUnsafe(ghi_call).span);
+    const ghi = child(tree, ghi_call, "target");
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = 13 }, tree.getNodeUnsafe(ghi).span);
+    try std.testing.expectEqual(common.Span{ .start = 10, .end = 13 }, tree.getNodeUnsafe(child(tree, ghi, "member")).span);
+    const def = child(tree, ghi, "target");
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = 9 }, tree.getNodeUnsafe(def).span);
+    try std.testing.expectEqual(common.Span{ .start = 6, .end = 9 }, tree.getNodeUnsafe(child(tree, def, "member")).span);
+    const abc_call = child(tree, def, "target");
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = 5 }, tree.getNodeUnsafe(abc_call).span);
+    try std.testing.expectEqual(common.Span{ .start = 0, .end = 3 }, tree.getNodeUnsafe(child(tree, abc_call, "target")).span);
 }
 
 test "Parse empty and comment-only sources" {
@@ -2569,38 +1998,14 @@ test "Parse postfix expressions on literals" {
 }
 
 test "Parse array literal expression" {
-    // Separated by `;`: without it, `[1, 2,]` would index the first array.
     const source = "[1, 2, ...a]; [1, 2,]";
     var lexer: Lexer = .{ .source = source };
     var parser = Self.init(std.testing.allocator, &lexer);
     defer parser.deinit(true);
+    const tree = &parser.tree;
 
-    const expr_id = try parser.parseExpression();
-    const expr_node = parser.tree.getNode(expr_id).?;
-
-    // Check amount of elements (should be 2) and non-null spread.
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 0, .end = 12 },
-        .kind = .{
-            .array_literal = .{
-                .elements = &.{ 0, 1 },
-                .spread = 3,
-            },
-        },
-    }, expr_node);
-
+    // Separated by `;`: without it, `[1, 2,]` would index the first array.
+    try expectAst(tree, try parser.parseExpression(), .{ 0, 12 }, "(array_literal [1 2] (variable_ref a))");
     _ = try parser.expect(.SEMICOLON);
-    const expr_id_2 = try parser.parseExpression();
-    const expr_node_2 = parser.tree.getNode(expr_id_2).?;
-
-    // Check amount of elements (should be 2) and non-null spread.
-    try std.testing.expectEqualDeep(ast.Node{
-        .span = .{ .start = 14, .end = 21 },
-        .kind = .{
-            .array_literal = .{
-                .elements = &.{ 5, 6 },
-                .spread = null,
-            },
-        },
-    }, expr_node_2);
+    try expectAst(tree, try parser.parseExpression(), .{ 14, 21 }, "(array_literal [1 2] null)");
 }
