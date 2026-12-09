@@ -40,6 +40,8 @@ const test_cases = [_]TestCase{
     .{ .src = "int(null);", .diagnostic = .argument_type_mismatch },
     .{ .src = "brr a = float(2) + 0.5; brr b = float(\"1.5\"); brr c = float(\"1e3\"); brr d = float(\"no\"); brr e = float(0.25);", .expect = &.{ .{ "a", "2.5" }, .{ "b", "1.5" }, .{ "c", "1000" }, .{ "d", "null" }, .{ "e", "0.25" } } },
     .{ .src = "float(true);", .diagnostic = .argument_type_mismatch },
+    .{ .src = "brr a = sqrt(16); brr b = sqrt(2); brr c = sqrt(-1); brr d = sqrt(0.25); brr t = type(sqrt(4));", .expect = &.{ .{ "a", "4" }, .{ "b", "1.4142135623730951" }, .{ "c", "null" }, .{ "d", "0.5" }, .{ "t", "float" } } },
+    .{ .src = "sqrt(\"4\");", .diagnostic = .argument_type_mismatch },
     // `input` strips the line ending (also "\r\n") and returns null at the end of the input.
     .{ .src = "brr name = input(\"Name? \"); brr n = int(input()) * 2; brr last = input(); brr end = input(); println(name, n);", .input = "Ada\r\n21\nno newline", .output = "Name? Ada 42\n", .expect = &.{ .{ "last", "no newline" }, .{ "end", "null" } } },
     .{ .src = "brr a = input(); brr b = input();", .input = "\n", .expect = &.{ .{ "a", "" }, .{ "b", "null" } } },
@@ -493,6 +495,7 @@ const ImportCase = struct {
     code: ?[]const u8 = null, // Expected diagnostic code, from loading or running.
     file: ?[]const u8 = null, // File the diagnostic is in, if not `main.brr`.
     library_paths: []const []const u8 = &.{}, // Library folders, relative to the test's folder.
+    stdlib: bool = false, // Whether the standard library (`lib/` in the repository) is a library folder.
 };
 
 const lib = "pub fn add(a, b) { return a + b; } pub const PI = 3; pub struct P { x, fn get() { return this.x; } } pub enum C { A, B, }";
@@ -538,6 +541,20 @@ const import_cases = [_]ImportCase{
     .{ .files = &.{ .{ "lib.brr", lib }, .{ "main.brr", "import \"lib.brr\" as lib; brr x = lib.nope;" } }, .code = diagnostics.code(diagnostics.Interpreter.unknown_module_member) },
     // Runtime errors inside an imported file are reported in that file.
     .{ .files = &.{ .{ "lib.brr", "pub fn bad() { return 1 / 0; }" }, .{ "main.brr", "import \"lib.brr\"; bad();" } }, .code = diagnostics.code(diagnostics.Interpreter.division_by_zero), .file = "lib.brr" },
+
+    // The standard library, imported from `lib/` (#169).
+    .{ .stdlib = true, .files = &.{.{ "main.brr", "import \"math.brr\" as math; println(math.PI, math.E, math.abs(-3), math.abs(2.5), math.abs(0), math.min(3, 7), math.min(2.5, -1), math.max(3, 7.5), math.max(4, 4));" }}, .output = "3.141592653589793 2.718281828459045 3 2.5 0 3 -1 7.5 4\n" },
+    .{ .stdlib = true, .files = &.{.{ "main.brr", "import \"math.brr\" as math; println(math.clamp(15, 0, 10), math.clamp(-1, 0, 10), math.clamp(5, 0, 10), math.clamp(0.5, 0, 1));" }}, .output = "10 0 5 0.5\n" },
+    .{ .stdlib = true, .files = &.{.{ "main.brr", "import \"math.brr\" as math; println(math.pow(2, 10), math.pow(3, 0), math.pow(-2, 3), math.pow(2, -2), math.pow(2.5, 2), math.pow(2, 62), math.pow(2, 1.5));" }}, .output = "1024 1 -8 0.25 6.25 4611686018427387904 null\n" },
+    .{ .stdlib = true, .files = &.{.{ "main.brr", "import \"math.brr\" as math; println(math.floor(2.7), math.floor(-2.2), math.floor(5), math.floor(-3.0), math.ceil(2.1), math.ceil(-2.7), math.ceil(4));" }}, .output = "2 -3 5 -3 3 -2 4\n" },
+    .{ .stdlib = true, .files = &.{.{ "main.brr", "import \"math.brr\" as math; println(math.round(2.5), math.round(-2.5), math.round(2.4999), math.round(-0.4), math.round(7), type(math.floor(1e300)), type(math.round(1.5)));" }}, .output = "3 -3 2 0 7 float int\n" },
+    .{ .stdlib = true, .files = &.{.{ "main.brr", "import \"strings.brr\" as strings; println(strings.repeat(\"ab\", 3), strings.repeat(\"x\", 0), strings.padLeft(\"7\", 3, \"0\"), strings.padLeft(\"1234\", 3, \"0\"), strings.padRight(\"ab\", 4, \".\") + \"|\", strings.reverse(\"hello\"), strings.reverse(\"\"));" }}, .output = "ababab  007 1234 ab..| olleh \n" },
+    .{ .stdlib = true, .files = &.{.{ "main.brr", "import \"strings.brr\" as strings; println(strings.isDigit(\"0123456789\"), strings.isDigit(\"\"), strings.isDigit(\"12a\"), strings.isDigit(\"-1\"), strings.isAlpha(\"abcXYZ\"), strings.isAlpha(\"a1\"), strings.isAlpha(\"\"));" }}, .output = "true false false false true false false\n" },
+    .{ .stdlib = true, .files = &.{.{ "main.brr", "import \"arrays.brr\" as arrays; println(arrays.range(5), arrays.range(0), arrays.sum([1, 2, 3]), arrays.sum([]), arrays.sum([0.5, 1]), arrays.product([2, 3, 4]), arrays.product([]));" }}, .output = "[0,1,2,3,4] [] 6 0 1.5 24 1\n" },
+    .{ .stdlib = true, .files = &.{.{ "main.brr", "import \"arrays.brr\" as arrays; println(arrays.zip([1, 2, 3], [\"a\", \"b\"]), arrays.zip([], [1]));" }}, .output = "[(1, a),(2, b)] []\n" },
+    // Plain imports work too, and a project file with the same name replaces the library.
+    .{ .stdlib = true, .files = &.{.{ "main.brr", "import \"math.brr\"; brr r = max(1, 2) + abs(-3);" }}, .expect = &.{.{ "r", "5" }} },
+    .{ .stdlib = true, .files = &.{ .{ "math.brr", "pub fn max(a, b) { return 42; }" }, .{ "main.brr", "import \"math.brr\" as math; brr r = math.max(1, 2);" } }, .expect = &.{.{ "r", "42" }} },
 };
 
 fn runImportCase(case: ImportCase) !void {
@@ -554,10 +571,15 @@ fn runImportCase(case: ImportCase) !void {
 
     var program = Program.init(alloc);
     defer program.deinit();
-    var library_paths: [4][]const u8 = undefined;
+    var library_paths: [5][]const u8 = undefined;
     defer for (library_paths[0..case.library_paths.len]) |path| alloc.free(path);
     for (case.library_paths, 0..) |path, i| library_paths[i] = try tmp.dir.realpathAlloc(alloc, path);
-    program.library_paths = library_paths[0..case.library_paths.len];
+    var path_count = case.library_paths.len;
+    if (case.stdlib) {
+        library_paths[path_count] = @import("build_options").stdlib_path;
+        path_count += 1;
+    }
+    program.library_paths = library_paths[0..path_count];
     var interpreter: ?Interpreter = null;
     defer if (interpreter) |*i| i.deinit();
     var output = std.ArrayList(u8).init(alloc);

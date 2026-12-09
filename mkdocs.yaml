@@ -19,3 +19,4 @@ nav:
       - Structures: syntax/structures.md
       - Tuples: syntax/tuples.md
       - Variables and Constants: syntax/variables.md
+  - Standard Library: stdlib.md

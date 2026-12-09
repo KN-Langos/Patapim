@@ -1,0 +1,73 @@
+// Mathematical constants and functions.
+//     import "math.brr" as math;
+//     println(math.max(3, 7), math.round(2.5));
+// The square root is the built-in `sqrt(x)`.
+
+pub const PI = 3.141592653589793;
+pub const E = 2.718281828459045;
+
+// The absolute value of an integer or float.
+pub fn abs(x) {
+    if (x < 0) { return -x; }
+    return x;
+}
+
+// The smaller of two numbers.
+pub fn min(a, b) {
+    if (b < a) { return b; }
+    return a;
+}
+
+// The larger of two numbers.
+pub fn max(a, b) {
+    if (b > a) { return b; }
+    return a;
+}
+
+// `x` limited to the range from `low` to `high`, both included.
+pub fn clamp(x, low, high) {
+    return min(max(x, low), high);
+}
+
+// `base` to the power of `exp`, which must be an integer; `null` otherwise.
+// A negative `exp` gives a float: `pow(2, -2)` is 0.25. Integer results wrap around past 64 bits.
+pub fn pow(base, exp) {
+    if (type(exp) != "int") { return null; }
+    if (exp < 0) { return 1.0 / pow(base, -exp); }
+    brr result = 1;
+    brr factor = base;
+    brr rest = exp;
+    while (rest > 0) {
+        if (rest % 2 == 1) { result = result * factor; }
+        factor = factor * factor;
+        rest = rest / 2;
+    }
+    return result;
+}
+
+// The largest integer not above `x`. A float too large for an integer is returned unchanged.
+pub fn floor(x) {
+    brr t = int(x);
+    if (t == null) { return x; }
+    if (t > x) { return t - 1; }
+    return t;
+}
+
+// The smallest integer not below `x`. A float too large for an integer is returned unchanged.
+pub fn ceil(x) {
+    brr t = int(x);
+    if (t == null) { return x; }
+    if (t < x) { return t + 1; }
+    return t;
+}
+
+// The nearest integer; halves round away from zero: `round(2.5)` is 3, `round(-2.5)` is -3.
+// A float too large for an integer is returned unchanged.
+pub fn round(x) {
+    brr t = int(x);
+    if (t == null) { return x; }
+    brr rest = x - t;
+    if (rest >= 0.5) { return t + 1; }
+    if (rest <= -0.5) { return t - 1; }
+    return t;
+}

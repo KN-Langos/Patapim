@@ -65,6 +65,8 @@ zig build
 zig build test
 ```
 
+`zig build` instaluje też bibliotekę standardową (`lib/`, opis w `docs/stdlib.md`) obok pliku wykonywalnego, więc `import "math.brr" as math;` działa w każdym projekcie.
+
 Wersja debug (zwykłe `zig build`) jest **20–90× wolniejsza** od `ReleaseFast`, ponieważ sprawdza błędy i wycieki pamięci i nie jest optymalizowana. Do mierzenia wydajności zawsze używaj wersji `ReleaseFast` (albo `ReleaseSafe`, która zachowuje sprawdzanie błędów).
 
 ---
