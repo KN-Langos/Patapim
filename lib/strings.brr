@@ -1,0 +1,48 @@
+// String functions. Strings are bytes: lengths count bytes, and `reverse` reverses bytes,
+// so it only works for ASCII text.
+//     import "strings.brr" as strings;
+//     println(strings.padLeft("7", 3, "0"));   // 007
+
+// `s` repeated `n` times.
+pub fn repeat(s, n) {
+    brr parts = [];
+    for (i in 0 .. n) { parts.push(s); }
+    return parts.join("");
+}
+
+// `s` with `fill` repeated in front of it until it is `width` bytes long.
+// `fill` should be one character. Longer strings are returned unchanged.
+pub fn padLeft(s, width, fill) {
+    if (s.len >= width) { return s; }
+    return repeat(fill, width - s.len) + s;
+}
+
+// `s` with `fill` repeated after it until it is `width` bytes long.
+pub fn padRight(s, width, fill) {
+    if (s.len >= width) { return s; }
+    return s + repeat(fill, width - s.len);
+}
+
+// `s` backwards, byte by byte.
+pub fn reverse(s) {
+    brr bytes = s.split("");
+    bytes.reverse();
+    return bytes.join("");
+}
+
+// Whether `s` is not empty and has only the digits 0-9.
+pub fn isDigit(s) {
+    return s.len > 0 and onlyFrom(s, "0123456789");
+}
+
+// Whether `s` is not empty and has only the ASCII letters a-z and A-Z.
+pub fn isAlpha(s) {
+    return s.len > 0 and onlyFrom(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
+}
+
+fn onlyFrom(s, allowed) {
+    for (c in s) {
+        if (!allowed.contains(c)) { return false; }
+    }
+    return true;
+}

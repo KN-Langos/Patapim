@@ -97,6 +97,17 @@ float("abc");     // null
 
 Strings are not trimmed: use `s.trim()` first if the text may contain spaces.
 
+## `sqrt`
+The square root of an integer or float, as a float. Returns `null` for negative numbers.
+
+```
+sqrt(16);     // 4.0 (printed as 4)
+sqrt(2);      // 1.4142135623730951
+sqrt(-1);     // null
+```
+
+More math functions are in the standard library: `import "math.brr" as math;` (see [Standard Library](../stdlib.md)).
+
 ## Shadowing
 Built-ins behave like names defined outside of the whole program.
 A variable or function with the same name hides the built-in in its scope:

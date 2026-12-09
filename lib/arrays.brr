@@ -1,0 +1,30 @@
+// Array functions. See also the array methods: `a.map(f)`, `a.filter(f)`, `a.sort()`, ...
+//     import "arrays.brr" as arrays;
+//     println(arrays.sum(arrays.range(5)));   // 10
+
+// The integers from 0 up to, not including, `n`.
+pub fn range(n) {
+    brr result = [];
+    for (i in 0 .. n) { result.push(i); }
+    return result;
+}
+
+// The sum of the elements; 0 for an empty array.
+pub fn sum(a) {
+    return a.reduce((total, x) -> { return total + x; }, 0);
+}
+
+// The product of the elements; 1 for an empty array.
+pub fn product(a) {
+    return a.reduce((total, x) -> { return total * x; }, 1);
+}
+
+// Pairs up the elements of two arrays: `zip([1, 2], ["a", "b"])` is `[(1, a), (2, b)]`.
+// The result is as long as the shorter array.
+pub fn zip(a, b) {
+    brr n = a.len;
+    if (b.len < n) { n = b.len; }
+    brr result = [];
+    for (i in 0 .. n) { result.push((a[i], b[i])); }
+    return result;
+}

@@ -37,6 +37,11 @@ pub fn build(b: *std.Build) void {
     // Link and configure everything.
     exe_mod.addImport("patapim", lib_mod);
 
+    // Tests import the standard library from the source tree.
+    const build_options = b.addOptions();
+    build_options.addOption([]const u8, "stdlib_path", b.path("lib").getPath(b));
+    lib_mod.addOptions("build_options", build_options);
+
     const lib = b.addLibrary(.{
         .linkage = .static,
         .name = "Patapim",
@@ -54,6 +59,13 @@ pub fn build(b: *std.Build) void {
     exe.stack_size = 256 * 1024 * 1024;
 
     b.installArtifact(exe);
+
+    // The standard library goes to `lib/` next to the executable, where imports look for it.
+    b.installDirectory(.{
+        .source_dir = b.path("lib"),
+        .install_dir = .bin,
+        .install_subdir = "lib",
+    });
 
     const run_cmd = b.addRunArtifact(exe);
 

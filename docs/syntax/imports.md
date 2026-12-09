@@ -52,7 +52,7 @@ Paths are relative to the file containing the `import`, not to the directory the
 
 If the file isn't there, it is looked up in the **library folders**, in order:
 1. each folder in the `PATAPIM_PATH` environment variable, separated by `;` on Windows and `:` elsewhere, like `PATH`;
-2. the `lib` folder next to the Patapim executable.
+2. the `lib` folder next to the Patapim executable, which holds the [standard library](../stdlib.md).
 
 ```
 // PATAPIM_PATH=/home/me/patapim-libs

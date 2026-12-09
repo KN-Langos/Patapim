@@ -20,6 +20,7 @@ pub const builtins = std.StaticStringMap(runtime.IntrinsicFunctionValue).initCom
     .{ "str", runtime.IntrinsicFunctionValue{ .name = "str", .ptr = str } },
     .{ "int", runtime.IntrinsicFunctionValue{ .name = "int", .ptr = int } },
     .{ "float", runtime.IntrinsicFunctionValue{ .name = "float", .ptr = float } },
+    .{ "sqrt", runtime.IntrinsicFunctionValue{ .name = "sqrt", .ptr = sqrt } },
 });
 
 // Methods of arrays, e.g. `a.push(1)`. `len` is a field, see `evalMemberAccess`.
@@ -405,6 +406,17 @@ fn float(_: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter
         .String => |s| if (std.fmt.parseFloat(f64, s)) |f| .{ .Float = f } else |_| .Null,
         else => typeError(interpreter, span, "an integer or string", args[0]),
     };
+}
+
+// `sqrt(x)`: the square root of an integer or float, as a float. `null` for negative numbers.
+fn sqrt(_: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    try expectOneArgument(interpreter, span, args);
+    const x: f64 = switch (args[0]) {
+        .Integer => |i| @floatFromInt(i),
+        .Float => |f| f,
+        else => return typeError(interpreter, span, "a number", args[0]),
+    };
+    return if (x < 0) .Null else .{ .Float = @sqrt(x) };
 }
 
 fn expectOneArgument(interpreter: *Interpreter, span: Span, args: []const RuntimeValue) Error!void {
