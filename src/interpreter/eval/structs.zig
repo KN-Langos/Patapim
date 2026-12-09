@@ -124,11 +124,24 @@ pub fn evalStructLiteral(self: *Self, node: ast.Node, env: *runtime.Environment)
             return self.report(.unknown_struct_field, field_node.span, .{ field_name, st.name });
         };
 
+        if (fields.contains(field_name)) return self.report(.duplicate_struct_field, field_node.span, .{field_name});
         const field_value = try self.copyValue(try self.evalNode(field_node.kind.field_def.value, env));
 
         // Add the field to the struct value.
         try fields.put(field_name, field_value);
     }
+
+    // Every declared field must be given (#178), so reading one can't fail later.
+    if (struct_type) |st| if (fields.count() != st.fields.len) {
+        var missing = std.ArrayList(u8).init(self.allocator);
+        defer missing.deinit();
+        var count: usize = 0;
+        for (st.fields) |field| if (!fields.contains(field)) {
+            try missing.writer().print("{s}'{s}'", .{ if (count == 0) "" else ", ", field });
+            count += 1;
+        };
+        return self.report(.missing_struct_fields, node.span, .{ if (count == 1) "field" else "fields", missing.items, st.name });
+    };
 
     const struct_value = runtime.RuntimeValue{
         .Struct = runtime.StructValue{

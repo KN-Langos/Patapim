@@ -193,6 +193,8 @@ pub const Interpreter = enum(u16) {
     native_invalid_result = 42,
     pop_empty_array = 43,
     unsortable_array = 44,
+    missing_struct_fields = 45,
+    duplicate_struct_field = 46,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -237,6 +239,8 @@ pub const Interpreter = enum(u16) {
             .already_declared => .{ .message = "'{s}' is already declared in this scope.", .label = "Declared again here.", .err = error.RuntimeError },
             .native_argument_unsupported => .{ .message = "Cannot pass a value of type {s} to a native function. Native functions take integers, floats, booleans, strings and null.", .label = "Unsupported argument.", .err = error.RuntimeError },
             .pop_empty_array => .{ .message = "Cannot pop from an empty array.", .label = "The array is empty.", .err = error.IndexOutOfBounds },
+            .missing_struct_fields => .{ .message = "Missing {s} {s} in struct literal of type '{s}'.", .label = "Every field must be given a value.", .err = error.RuntimeError },
+            .duplicate_struct_field => .{ .message = "Field '{s}' is given twice.", .label = "Given again here.", .err = error.RuntimeError },
             .unsortable_array => .{ .message = "Cannot sort {s} and {s} without a compare function. sort() without one takes only numbers or only strings.", .label = "Pass a compare function: sort((a, b) -> { ... }).", .err = error.RuntimeError },
             .native_invalid_result => .{ .message = "Native function '{s}' returned a value with an unknown tag ({d}).", .label = "Called here.", .err = error.RuntimeError },
             .call_depth_exceeded => .{ .message = "Maximum call depth ({d}) exceeded. Is there a recursion without an end?", .label = "Called here.", .err = error.RuntimeError },

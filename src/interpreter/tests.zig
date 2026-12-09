@@ -295,6 +295,12 @@ const test_cases = [_]TestCase{
     // Structs.
     .{ .src = "struct P { x, y, fn sum() { return this.x + this.y; } } brr p = P { x: 1, y: 2 }; p.x = 10; brr a = p.x; brr s = p.sum();", .expect = &.{ .{ "a", "10" }, .{ "s", "12" } } },
     .{ .src = "struct P { x, } brr p = P { x: 1 }; brr a = p.nope;", .diagnostic = .unknown_field_or_method },
+    // A struct literal must give every field, once (#178).
+    .{ .src = "struct P { x, } brr p = P { };", .diagnostic = .missing_struct_fields },
+    .{ .src = "struct P { x, y, z, } brr p = P { y: 1 };", .diagnostic = .missing_struct_fields },
+    .{ .src = "struct P { x, } brr p = P { x: 1, x: 2 };", .diagnostic = .duplicate_struct_field },
+    .{ .src = "struct P { x, y, } brr p = P { y: 2, x: null }; brr a = p.x; brr b = p.y; brr q = #{ }; brr r = #{ a: 1, b: 2 };", .expect = &.{ .{ "a", "null" }, .{ "b", "2" } } },
+    .{ .src = "brr q = #{ a: 1, a: 2 };", .diagnostic = .duplicate_struct_field },
     // Methods taken as values stay bound to their target (#185).
     .{ .src = "struct P { x, fn get() { return this.x; } fn inc() { this.x += 1; } } brr p = P { x: 1 }; brr g = p.get; brr i = p.inc; i(); brr r = g(); brr a = [1]; brr push = a.push; push(2); brr t = \"ab\".toUpper;", .expect = &.{ .{ "r", "2" }, .{ "a", "[1,2]" } } },
     .{ .src = "struct P { x, fn inc() { this.x += 1; } } const c = P { x: 1 }; brr i = c.inc; i();", .diagnostic = .assign_to_immutable },
