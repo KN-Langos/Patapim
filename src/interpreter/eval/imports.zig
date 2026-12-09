@@ -14,19 +14,20 @@ pub fn evalImport(self: *Self, node_id: usize, node: ast.Node, env: *runtime.Env
     const module = try runModule(self, imported);
 
     if (import.opt_rename) |rename| {
-        const name = try self.getIdentifierName(rename);
-        if (env.values.contains(name)) return self.report(.import_conflict, node.span, .{name});
-        try env.define(name, .{ .Module = module }, false);
+        const symbol = try self.symbolOf(rename);
+        if (env.getHere(symbol) != null) return self.report(.import_conflict, node.span, .{self.symbols.name(symbol)});
+        try env.define(symbol, .{ .Module = module }, false);
         return .Null;
     }
 
     for (module.exports) |name| {
-        if (env.values.contains(name) or env.types.contains(name)) return self.report(.import_conflict, node.span, .{name});
+        const symbol = try self.intern(name);
+        if (env.getHere(symbol) != null or env.types.contains(name)) return self.report(.import_conflict, node.span, .{name});
         // Struct types are kept apart from values.
         if (module.env.types.get(name)) |struct_type| {
             try env.declareType(name, struct_type);
-        } else if (module.env.values.get(name)) |binding| {
-            try env.define(name, try self.copyValue(binding.value), binding.is_mutable);
+        } else if (module.env.getHere(symbol)) |binding| {
+            try env.define(symbol, try self.copyValue(binding.value), binding.is_mutable);
         }
     }
     return .Null;

@@ -86,7 +86,7 @@ pub fn evalEnumDeclaration(self: *Self, node: ast.Node, env: *runtime.Environmen
         .methods = methods,
     };
 
-    try self.define(env, enum_type.name, .{ .Enum = enum_type }, false, self.tree.getNodeUnsafe(enum_decl.name).span);
+    try self.define(env, try self.symbolOf(enum_decl.name), .{ .Enum = enum_type }, false, self.tree.getNodeUnsafe(enum_decl.name).span);
     return .Null;
 }
 
@@ -208,7 +208,7 @@ pub fn evalMember(self: *Self, node: ast.Node, env: *runtime.Environment) Self.E
     if (target == .Module) {
         const module = target.Module;
         const name = member.kind.identifier;
-        if (module.env.values.get(name)) |binding| {
+        if (module.env.getHere(try self.symbolOf(member_access.member))) |binding| {
             if (module.hasExport(name)) return .{ .value = binding.value };
             return self.report(.private_module_member, node.span, .{ name, module.path });
         }

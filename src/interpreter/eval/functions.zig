@@ -10,12 +10,11 @@ const structs = @import("structs.zig");
 // A function value with `parameters` (`parameter` nodes) and `body`, run in `env` when called.
 // The caller keeps `env` alive.
 pub fn makeFunctionValue(self: *Self, parameters: []const usize, body: usize, env: *runtime.Environment) Self.Error!*const runtime.FunctionValue {
-    const param_names = try self.mem_alloc_arena.allocator().alloc([]const u8, parameters.len);
+    const param_names = try self.mem_alloc_arena.allocator().alloc(runtime.Symbol, parameters.len);
     for (parameters, param_names, 0..) |param, *name, i| {
-        name.* = try self.getIdentifierName(self.tree.getNodeUnsafe(param).kind.parameter.name);
-        for (param_names[0..i]) |previous| {
-            if (std.mem.eql(u8, previous, name.*)) return self.report(.already_declared, self.tree.getNodeUnsafe(param).span, .{name.*});
-        }
+        name.* = try self.symbolOf(self.tree.getNodeUnsafe(param).kind.parameter.name);
+        if (std.mem.indexOfScalar(runtime.Symbol, param_names[0..i], name.*) != null)
+            return self.report(.already_declared, self.tree.getNodeUnsafe(param).span, .{self.symbols.name(name.*)});
     }
     const function = try self.mem_alloc_arena.allocator().create(runtime.FunctionValue);
     function.* = .{
@@ -38,14 +37,13 @@ pub fn evalClosure(self: *Self, node: ast.Node, env: *runtime.Environment) Self.
 pub fn evalFunctionDefinition(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
     const function_def = node.kind.function_def;
     // Evaluate the function definition.
-    const func_name = try self.getIdentifierName(function_def.name);
 
     // The function keeps its defining scope alive.
     try self.markCaptured(env);
     const function_value = try makeFunctionValue(self, function_def.parameters, function_def.body, env);
 
     // Define the function in the environment.
-    try self.define(env, func_name, .{ .Function = function_value }, true, self.tree.getNodeUnsafe(function_def.name).span);
+    try self.define(env, try self.symbolOf(function_def.name), .{ .Function = function_value }, true, self.tree.getNodeUnsafe(function_def.name).span);
     return .{ .Function = function_value };
 }
 
@@ -89,7 +87,7 @@ fn callFunction(self: *Self, node: ast.Node, env: *runtime.Environment, fun: *co
         try func_env.define(param_name, arg, true);
     }
     if (this) |value|
-        try func_env.define("this", value.value(), this_mutable);
+        try func_env.define(self.this_symbol, value.value(), this_mutable);
 
     // Loops of the caller don't enclose the function body.
     const caller_loop_depth = self.loop_depth;
@@ -228,7 +226,7 @@ pub fn evalNativeFunctionDeclaration(self: *Self, node: ast.Node, env: *runtime.
         .fn_ptr = fn_ptr,
     };
 
-    try self.define(env, func_name, .{ .NativeFunction = native_function_value }, false, node.span);
+    try self.define(env, try self.intern(func_name), .{ .NativeFunction = native_function_value }, false, node.span);
     return .{ .NativeFunction = native_function_value };
 }
 

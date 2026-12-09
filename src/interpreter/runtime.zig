@@ -131,7 +131,7 @@ pub const RuntimeValue = union(ValueType) {
 // It contains the parameters of the function, the body of the function,
 // and the environment in which the function was defined.
 pub const FunctionValue = struct {
-    parameters: [][]const u8, // The parameters of the function.
+    parameters: []const Symbol, // The parameters of the function.
     body_id: usize, // The function body node.
     environment: *Environment, // The environment in which the function was defined.
     tree: *const ast.Tree, // The tree (file) the function body is in.
@@ -282,91 +282,102 @@ pub const StructType = struct {
     }
 };
 
-// Environment represents a runtime environment that holds variable bindings.
-// It is a stack of environments where each environment can have its own set of variable bindings.
-// This allows for nested scopes and variable shadowing.
-// The environment can be used to look up variable values during the execution of the program.
-// It supports parent environments, allowing for variable lookups in outer scopes.
-// The environment is mutable, allowing for variable assignments and updates.
-// It uses a hash map to store variable names and their corresponding runtime values.
-// The environment can be initialized with a parent environment, allowing for nested scopes.
-// It can be deinitialized to free up resources.
-// The environment can be used to get and set variable values, supporting both retrieval and assignment.
+// A variable name, interned: every distinct name gets one number (#187).
+// Scopes compare these numbers instead of hashing and comparing strings.
+pub const Symbol = u32;
+
+// The interned names, shared by all files of a run.
+pub const Symbols = struct {
+    names: std.ArrayListUnmanaged([]const u8) = .empty,
+    ids: std.StringHashMapUnmanaged(Symbol) = .empty,
+
+    pub fn deinit(self: *Symbols, allocator: std.mem.Allocator) void {
+        self.names.deinit(allocator);
+        self.ids.deinit(allocator);
+    }
+
+    // The symbol of `name`, creating it the first time.
+    pub fn intern(self: *Symbols, allocator: std.mem.Allocator, text: []const u8) !Symbol {
+        const entry = try self.ids.getOrPut(allocator, text);
+        if (!entry.found_existing) {
+            entry.value_ptr.* = @intCast(self.names.items.len);
+            try self.names.append(allocator, text);
+        }
+        return entry.value_ptr.*;
+    }
+
+    // The symbol of `name`, if any scope or reference ever used it.
+    pub fn find(self: *const Symbols, text: []const u8) ?Symbol {
+        return self.ids.get(text);
+    }
+
+    pub fn name(self: *const Symbols, symbol: Symbol) []const u8 {
+        return self.names.items[symbol];
+    }
+};
+
+// A scope: its variables, struct types, and the scope it is nested in.
+// Variables are kept in a list and found by comparing symbols. Scopes hold few variables,
+// so this is faster than a hash map; a scope with hundreds of names would be slower to search.
 pub const Environment = struct {
+    allocator: std.mem.Allocator,
     parent: ?*Environment,
-    values: std.StringHashMap(VariableBinding),
+    entries: std.ArrayListUnmanaged(Entry) = .empty,
     types: std.StringHashMap(*const StructType), // This is used to store struct types.
     // Set when a function or struct type keeps a pointer to this environment.
     // Captured environments are owned by the interpreter and freed only at its end.
     captured: bool = false,
 
-    // Initializes a new environment with an optional parent environment.
-    // The parent environment allows for variable lookups in outer scopes.
-    // It returns an error if the initialization fails.
+    pub const Entry = struct {
+        symbol: Symbol,
+        binding: VariableBinding,
+    };
+
     pub fn init(allocator: std.mem.Allocator, parent: ?*Environment) !Environment {
-        return Environment{
+        return .{
+            .allocator = allocator,
             .parent = parent,
-            .values = std.StringHashMap(VariableBinding).init(allocator),
             .types = std.StringHashMap(*const StructType).init(allocator),
         };
     }
 
-    // Deinitializes the environment, freeing up resources.
-    // It deinitializes the values hash map, which releases any allocated memory.
-    // This should be called when the environment is no longer needed.
     pub fn deinit(self: *Environment) void {
-        self.values.deinit();
+        self.entries.deinit(self.allocator);
         self.types.deinit();
     }
 
-    // Gets the value associated with the given key in the environment.
-    // It first checks the current environment for the key.
-    // If the key is not found, it checks the parent environment recursively.
-    // If the key is not found in any environment, it returns null.
-    pub fn get(self: *const Environment, key: []const u8) ?RuntimeValue {
-        if (self.values.get(key)) |binding| return binding.value;
-        if (self.parent) |parent_env| return parent_env.get(key);
+    // The binding of `symbol` in this scope only.
+    pub fn getHere(self: *Environment, symbol: Symbol) ?*VariableBinding {
+        for (self.entries.items) |*entry| {
+            if (entry.symbol == symbol) return &entry.binding;
+        }
         return null;
     }
 
-    // Gets the binding of `key`, looking in parent environments too.
-    pub fn getBinding(self: *Environment, key: []const u8) ?*VariableBinding {
-        if (self.values.getPtr(key)) |binding| return binding;
-        if (self.parent) |parent_env| return parent_env.getBinding(key);
+    // The binding of `symbol`, looking in parent scopes too.
+    pub fn getBinding(self: *Environment, symbol: Symbol) ?*VariableBinding {
+        var env: ?*Environment = self;
+        while (env) |current| : (env = current.parent) {
+            if (current.getHere(symbol)) |binding| return binding;
+        }
         return null;
     }
 
-    // Sets the value for the given key in the environment.
-    // It updates the value in the current environment.
-    // If the key does not exist, it checks the parent environment recursively.
-    // If the key is not found in any environment, it returns an error.
-    pub fn set(self: *Environment, key: []const u8, value: RuntimeValue) !void {
-        if (self.values.getPtr(key)) |binding| {
-            if (!binding.is_mutable) {
-                return error.CannotModifyImmutableVariable;
-            }
-            binding.value = value;
-            return;
-        } else if (self.parent) |parent_env| {
-            try parent_env.set(key, value); // Recurse upward if shadowed
-        } else {
-            return error.UndeclaredVariable;
-        }
+    pub fn get(self: *Environment, symbol: Symbol) ?RuntimeValue {
+        return if (self.getBinding(symbol)) |binding| binding.value else null;
     }
 
-    // Defines a new variable in the environment.
-    // It checks if the variable already exists and returns an error if it does.
-    // If the variable does not exist, it adds a new entry to the environment.
-    pub fn define(self: *Environment, key: []const u8, value: RuntimeValue, is_mutable: bool) !void {
-        if (self.values.contains(key)) {
-            return error.VariableAlreadyDeclared;
-        }
-        // If the key already exists, we do not allow redefining it.
-        // This is to prevent accidental overwriting of existing variables.
-        try self.values.put(key, .{
-            .value = value,
-            .is_mutable = is_mutable,
-        });
+    // Changes the value of an existing variable, in this scope or a parent.
+    pub fn set(self: *Environment, symbol: Symbol, value: RuntimeValue) !void {
+        const binding = self.getBinding(symbol) orelse return error.UndeclaredVariable;
+        if (!binding.is_mutable) return error.CannotModifyImmutableVariable;
+        binding.value = value;
+    }
+
+    // Declares a new variable in this scope. Declaring a name twice in one scope is an error.
+    pub fn define(self: *Environment, symbol: Symbol, value: RuntimeValue, is_mutable: bool) !void {
+        if (self.getHere(symbol) != null) return error.VariableAlreadyDeclared;
+        try self.entries.append(self.allocator, .{ .symbol = symbol, .binding = .{ .value = value, .is_mutable = is_mutable } });
     }
 
     // Declares a new type in the environment.

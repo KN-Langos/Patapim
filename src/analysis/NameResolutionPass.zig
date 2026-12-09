@@ -1,4 +1,6 @@
 //! This pass resolves variable and globals names.
+//! It reports unknown names before the program runs; the interpreter doesn't use its results
+//! (it looks variables up by interned name, see `runtime.Symbols`).
 
 const std = @import("std");
 

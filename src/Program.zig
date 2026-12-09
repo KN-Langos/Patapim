@@ -146,6 +146,8 @@ fn addModule(self: *Self, path: []const u8, source: []const u8) anyerror!*Module
     try self.loadImports(module);
     _ = self.loading.pop();
 
+    // Name analysis only validates: it reports unknown names before the program runs.
+    // The interpreter doesn't read `metadata`; it finds variables by interned name (#120, #187).
     module.metadata = try Metadata.init(self.allocator, tree);
     const metadata = &module.metadata.?;
 

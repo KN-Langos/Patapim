@@ -366,7 +366,7 @@ fn runTestCase(comptime case: TestCase) !void {
     };
 
     for (case.expect) |pair| {
-        const value = interpreter.global_env.get(pair[0]) orelse {
+        const value = interpreter.getGlobal(pair[0]) orelse {
             std.debug.print("global '{s}' not defined\n", .{pair[0]});
             return error.TestExpectedEqual;
         };
@@ -410,10 +410,11 @@ test "Functions run and report diagnostics in the file they were defined in" {
         .{ "a.brr", source_a, "x / 0" }, // The error inside `fail` is in a.brr,
         .{ "b.brr", sources_b[1], "r / 0" }, // and after `ok` returns, b.brr is current again.
     };
-    for (sources_b, expected) |source_b, want| {
-        var lexer_b: Lexer = .{ .source = source_b, .source_id = "b.brr" };
-        var parser_b = Parser.init(alloc, &lexer_b);
-        defer parser_b.deinit(true);
+    // Trees must outlive the interpreter (see `Interpreter.tree`), so both stay alive until the end.
+    var lexers = [2]Lexer{ .{ .source = sources_b[0], .source_id = "b.brr" }, .{ .source = sources_b[1], .source_id = "b.brr" } };
+    var parsers = [2]Parser{ Parser.init(alloc, &lexers[0]), Parser.init(alloc, &lexers[1]) };
+    defer for (&parsers) |*parser_b| parser_b.deinit(true);
+    for (expected, &parsers) |want, *parser_b| {
         const root_b = try parser_b.parseWholeSource();
 
         interpreter.tree = &parser_b.tree;
@@ -527,7 +528,7 @@ fn runImportCase(case: ImportCase) !void {
 
     if (case.output) |expected| try std.testing.expectEqualStrings(expected, output.items);
     for (case.expect) |pair| {
-        const value = interpreter.?.global_env.get(pair[0]) orelse return error.TestExpectedEqual;
+        const value = interpreter.?.getGlobal(pair[0]) orelse return error.TestExpectedEqual;
         const actual = try value.toString(alloc);
         defer alloc.free(actual);
         try std.testing.expectEqualStrings(pair[1], actual);
@@ -577,9 +578,9 @@ fn runNative(src: []const u8, output: *std.ArrayList(u8)) !?[]const u8 {
     const any: []const runtime.NativeFunctionValue.Arg = &.{};
     const two: []const runtime.NativeFunctionValue.Arg = &.{ .{ .name = "a", .type = .Unknown }, .{ .name = "b", .type = .Unknown } };
     const one: []const runtime.NativeFunctionValue.Arg = &.{.{ .name = "a", .type = .Unknown }};
-    try interpreter.global_env.define("add", .{ .NativeFunction = &.{ .name = "add", .parameters = two, .fn_ptr = &nativeAdd } }, false);
-    try interpreter.global_env.define("echo", .{ .NativeFunction = &.{ .name = "echo", .parameters = one, .fn_ptr = &nativeEcho } }, false);
-    try interpreter.global_env.define("bad", .{ .NativeFunction = &.{ .name = "bad", .parameters = any, .fn_ptr = &nativeBadTag } }, false);
+    try interpreter.global_env.define(try interpreter.intern("add"), .{ .NativeFunction = &.{ .name = "add", .parameters = two, .fn_ptr = &nativeAdd } }, false);
+    try interpreter.global_env.define(try interpreter.intern("echo"), .{ .NativeFunction = &.{ .name = "echo", .parameters = one, .fn_ptr = &nativeEcho } }, false);
+    try interpreter.global_env.define(try interpreter.intern("bad"), .{ .NativeFunction = &.{ .name = "bad", .parameters = any, .fn_ptr = &nativeBadTag } }, false);
 
     interpreter.interpret(module) catch return interpreter.diagnostic_log.getLast().code.?;
     return null;
