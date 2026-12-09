@@ -2,6 +2,7 @@
 
 const std = @import("std");
 
+const common = @import("../../common.zig");
 const ast = @import("../../parse/ast.zig");
 const Self = @import("../Interpreter.zig");
 const runtime = @import("../runtime.zig");
@@ -75,22 +76,41 @@ pub fn evalFunctionCall(self: *Self, node: ast.Node, env: *runtime.Environment) 
 
 fn callFunction(self: *Self, node: ast.Node, env: *runtime.Environment, fun: *const runtime.FunctionValue, this: ?runtime.This, this_mutable: bool) Self.Error!runtime.RuntimeValue {
     const func_call = node.kind.function_call;
-    var result: runtime.RuntimeValue = .Null;
     if (fun.parameters.len != func_call.arguments.len) {
         return self.report(.argument_count_mismatch, node.span, .{ fun.parameters.len, func_call.arguments.len });
     }
 
-    if (self.call_depth >= self.max_call_depth) return self.report(.call_depth_exceeded, node.span, .{self.max_call_depth});
+    const func_env = try self.newEnv(fun.environment);
+    defer self.releaseEnv(func_env);
+    for (fun.parameters, func_call.arguments) |param_name, arg_id| {
+        try func_env.define(param_name, try self.copyValue(try self.evalNode(arg_id, env)), true);
+    }
+    return runBody(self, fun, func_env, this, this_mutable, node.span);
+}
+
+// Calls `callee` with arguments that are already evaluated, e.g. the function passed to `map`.
+// Errors are reported at `span`.
+pub fn callValue(self: *Self, callee: runtime.RuntimeValue, args: []const runtime.RuntimeValue, span: common.Span) Self.Error!runtime.RuntimeValue {
+    switch (callee) {
+        .Function => |fun| {
+            if (fun.parameters.len != args.len) return self.report(.argument_count_mismatch, span, .{ fun.parameters.len, args.len });
+            const func_env = try self.newEnv(fun.environment);
+            defer self.releaseEnv(func_env);
+            for (fun.parameters, args) |param_name, arg| try func_env.define(param_name, try self.copyValue(arg), true);
+            return runBody(self, fun, func_env, fun.this, fun.this_mutable, span);
+        },
+        .IntrinsicFunction => |fun| return callIntrinsicWith(self, fun, if (fun.this) |receiver| receiver.value() else null, args, span),
+        .NativeFunction => |native_fn| return callNativeWith(self, native_fn, args, span, null),
+        else => return self.report(.not_callable, span, .{}),
+    }
+}
+
+// Runs a function's body in `func_env`, which holds its parameters.
+fn runBody(self: *Self, fun: *const runtime.FunctionValue, func_env: *runtime.Environment, this: ?runtime.This, this_mutable: bool, span: common.Span) Self.Error!runtime.RuntimeValue {
+    if (self.call_depth >= self.max_call_depth) return self.report(.call_depth_exceeded, span, .{self.max_call_depth});
     self.call_depth += 1;
     defer self.call_depth -= 1;
 
-    const func_env = try self.newEnv(fun.environment);
-    defer self.releaseEnv(func_env);
-
-    for (fun.parameters, 0..) |param_name, i| {
-        const arg = try self.copyValue(try self.evalNode(func_call.arguments[i], env));
-        try func_env.define(param_name, arg, true);
-    }
     if (this) |value|
         try func_env.define(self.this_symbol, value.value(), this_mutable);
 
@@ -105,46 +125,46 @@ fn callFunction(self: *Self, node: ast.Node, env: *runtime.Environment, fun: *co
     defer self.tree = caller_tree;
 
     _ = self.evalNode(fun.body_id, func_env) catch |err| switch (err) {
-        error.Return => result = self.return_value,
+        error.Return => return self.return_value,
         else => return err,
     };
-    return result;
+    return .Null;
 }
 
 fn callIntrinsic(self: *Self, node: ast.Node, env: *runtime.Environment, fun: *const runtime.IntrinsicFunctionValue, this: ?runtime.RuntimeValue) Self.Error!runtime.RuntimeValue {
-    const func_call = node.kind.function_call;
-    var args = try self.allocator.alloc(runtime.RuntimeValue, func_call.arguments.len);
+    const args = try evalArguments(self, node, env);
     defer self.allocator.free(args);
+    return callIntrinsicWith(self, fun, this, args, node.span);
+}
 
-    for (0..func_call.arguments.len) |i| {
-        const arg = try self.evalNode(func_call.arguments[i], env);
-        args[i] = arg;
-    }
-
+fn callIntrinsicWith(self: *Self, fun: *const runtime.IntrinsicFunctionValue, this: ?runtime.RuntimeValue, args: []const runtime.RuntimeValue, span: common.Span) Self.Error!runtime.RuntimeValue {
     if (fun.params) |params| {
         if (params.len != args.len) {
-            return self.report(.argument_count_mismatch, node.span, .{ params.len, args.len });
+            return self.report(.argument_count_mismatch, span, .{ params.len, args.len });
         }
         for (params, args, 1..) |param, arg, number| if (param != arg) {
-            return self.report(.argument_type_mismatch, node.span, .{ number, @tagName(param), @tagName(arg) });
+            return self.report(.argument_type_mismatch, span, .{ number, @tagName(param), @tagName(arg) });
         };
     }
-
-    return fun.ptr(this, args, self, node.span);
+    return fun.ptr(this, args, self, span);
 }
 
 fn callNative(self: *Self, node: ast.Node, env: *runtime.Environment, native_fn: *const runtime.NativeFunctionValue) Self.Error!runtime.RuntimeValue {
-    const func_call = node.kind.function_call;
-    // Native functions get their arguments as `NativeValue`s, converted here.
-    const args = try self.allocator.alloc(runtime.NativeValue, func_call.arguments.len);
+    const args = try evalArguments(self, node, env);
     defer self.allocator.free(args);
+    return callNativeWith(self, native_fn, args, node.span, node.kind.function_call.arguments);
+}
 
-    if (func_call.arguments.len != native_fn.parameters.len) {
-        return self.report(.argument_count_mismatch, node.span, .{ native_fn.parameters.len, func_call.arguments.len });
+// `arg_nodes`, if known, are the argument nodes, so an unsupported argument is reported at its own span.
+fn callNativeWith(self: *Self, native_fn: *const runtime.NativeFunctionValue, values: []const runtime.RuntimeValue, span: common.Span, arg_nodes: ?[]const usize) Self.Error!runtime.RuntimeValue {
+    if (values.len != native_fn.parameters.len) {
+        return self.report(.argument_count_mismatch, span, .{ native_fn.parameters.len, values.len });
     }
 
-    for (func_call.arguments, 0..) |arg_id, i| {
-        const value = try self.evalNode(arg_id, env);
+    // Native functions get their arguments as `NativeValue`s, converted here.
+    const args = try self.allocator.alloc(runtime.NativeValue, values.len);
+    defer self.allocator.free(args);
+    for (values, args, 0..) |value, *arg, i| {
         const runtime_type: ast.Type = switch (value) {
             .Integer => .Int,
             .Float => .Float,
@@ -161,17 +181,25 @@ fn callNative(self: *Self, node: ast.Node, env: *runtime.Environment, native_fn:
         };
 
         if (native_fn.parameters[i].type != .Unknown and native_fn.parameters[i].type != runtime_type) {
-            return self.report(.native_argument_type_mismatch, node.span, .{ i, @tagName(native_fn.parameters[i].type), @tagName(runtime_type) });
+            return self.report(.native_argument_type_mismatch, span, .{ i, @tagName(native_fn.parameters[i].type), @tagName(runtime_type) });
         }
-        args[i] = toNative(value) orelse
-            return self.report(.native_argument_unsupported, self.tree.getNodeUnsafe(arg_id).span, .{@tagName(value)});
+        const arg_span = if (arg_nodes) |nodes| self.tree.getNodeUnsafe(nodes[i]).span else span;
+        arg.* = toNative(value) orelse return self.report(.native_argument_unsupported, arg_span, .{@tagName(value)});
     }
 
-    // Call the native function.
     var native_result = runtime.NativeValue.null;
     native_fn.fn_ptr(args.ptr, args.len, &native_result);
     return try fromNative(self, native_result) orelse
-        return self.report(.native_invalid_result, node.span, .{ native_fn.name, @intFromEnum(native_result.tag) });
+        return self.report(.native_invalid_result, span, .{ native_fn.name, @intFromEnum(native_result.tag) });
+}
+
+// Evaluates a call's arguments. The caller frees the result with `self.allocator`.
+fn evalArguments(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error![]runtime.RuntimeValue {
+    const arguments = node.kind.function_call.arguments;
+    const args = try self.allocator.alloc(runtime.RuntimeValue, arguments.len);
+    errdefer self.allocator.free(args);
+    for (arguments, args) |arg_id, *arg| arg.* = try self.evalNode(arg_id, env);
+    return args;
 }
 
 // A value as native functions receive it, or null if native functions can't receive its type.

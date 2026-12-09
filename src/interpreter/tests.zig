@@ -45,6 +45,32 @@ const test_cases = [_]TestCase{
     .{ .src = "brr a = input(); brr b = input();", .input = "\n", .expect = &.{ .{ "a", "" }, .{ "b", "null" } } },
     .{ .src = "input(1);", .diagnostic = .argument_type_mismatch },
     .{ .src = "input(\"a\", \"b\");", .diagnostic = .argument_count_mismatch },
+    // Array methods (#167).
+    .{ .src = "brr a = [1, 2, 3]; brr p = a.pop(); a.insert(0, 0); a.insert(3, 9); brr r = a.remove(1);", .expect = &.{ .{ "p", "3" }, .{ "r", "1" }, .{ "a", "[0,2,9]" } } },
+    .{ .src = "[].pop();", .diagnostic = .pop_empty_array },
+    .{ .src = "[1].remove(1);", .diagnostic = .index_out_of_bounds },
+    .{ .src = "[1].remove(-1);", .diagnostic = .index_out_of_bounds },
+    .{ .src = "[1].insert(2, 0);", .diagnostic = .index_out_of_bounds },
+    .{ .src = "[1].insert(\"0\", 0);", .diagnostic = .argument_type_mismatch },
+    .{ .src = "[1].insert(0);", .diagnostic = .argument_count_mismatch },
+    .{ .src = "brr a = [1, \"x\", 2.0]; brr b = a.contains(2); brr c = a.contains(\"2\"); brr d = a.indexOf(\"x\"); brr e = a.indexOf(5);", .expect = &.{ .{ "b", "true" }, .{ "c", "false" }, .{ "d", "1" }, .{ "e", "null" } } },
+    .{ .src = "brr a = [1, 2, 3, 4]; brr b = a.slice(1, 3); b.push(5); brr c = a.slice(4, 4);", .expect = &.{ .{ "a", "[1,2,3,4]" }, .{ "b", "[2,3,5]" }, .{ "c", "[]" } } },
+    .{ .src = "[1, 2].slice(1, 3);", .diagnostic = .slice_out_of_bounds },
+    .{ .src = "brr a = [1, 2, 3]; a.reverse(); brr j = [1, \"a\", null, [2]].join(\", \"); brr e = [].join(\"-\");", .expect = &.{ .{ "a", "[3,2,1]" }, .{ "j", "1, a, null, [2]" }, .{ "e", "" } } },
+    // map, filter and reduce take closures that capture variables, named functions and built-ins.
+    .{ .src = "brr k = 10; brr m = [1, 2, 3].map((x) -> { return x * k; }); brr f = [1, 2, 3, 4].filter((x) -> { return x % 2 == 0; }); brr s = [1, 2, 3].reduce((acc, x) -> { return acc + x; }, k);", .expect = &.{ .{ "m", "[10,20,30]" }, .{ "f", "[2,4]" }, .{ "s", "16" } } },
+    .{ .src = "fn double(x) { return x * 2; } brr a = [1, 2].map(double); brr b = [\"1\", \"x\"].map(int); brr c = [].reduce(double, 5);", .expect = &.{ .{ "a", "[2,4]" }, .{ "b", "[1,null]" }, .{ "c", "5" } } },
+    .{ .src = "[1].map((a, b) -> { return a; });", .diagnostic = .argument_count_mismatch },
+    .{ .src = "[1].map(5);", .diagnostic = .not_callable },
+    // Functions that change the array visit only the elements it had at the start.
+    .{ .src = "brr a = [1, 2]; brr m = a.map((x) -> { a.push(x); return x; });", .expect = &.{ .{ "m", "[1,2]" }, .{ "a", "[1,2,1,2]" } } },
+    .{ .src = "brr a = [1, 2, 3]; brr m = a.map((x) -> { a.pop(); return x; });", .expect = &.{.{ "m", "[1,2]" }} },
+    .{ .src = "brr a = [3, 1.5, -2, 10]; a.sort(); brr w = [\"pear\", \"B\", \"apple\"]; w.sort(); brr e = []; e.sort();", .expect = &.{ .{ "a", "[-2,1.5,3,10]" }, .{ "w", "[B,apple,pear]" }, .{ "e", "[]" } } },
+    .{ .src = "[1, \"a\"].sort();", .diagnostic = .unsortable_array },
+    .{ .src = "[null].sort();", .diagnostic = .unsortable_array },
+    // A custom sort is stable and works on any elements.
+    .{ .src = "struct P { n, k, } brr a = [P { n: 2, k: \"a\" }, P { n: 1, k: \"b\" }, P { n: 2, k: \"c\" }]; a.sort((x, y) -> { return x.n < y.n; }); brr r = a.map((p) -> { return p.k; });", .expect = &.{.{ "r", "[b,a,c]" }} },
+    .{ .src = "[2, 1].sort((x, y) -> { return x.nope; });", .diagnostic = .member_access_on_non_struct },
     // Built-ins are shadowed by user definitions; type names are not keywords.
     .{ .src = "fn len(x) { return 7; } brr a = len([1]); brr string = \"s\"; brr int = 3; brr b = int;", .expect = &.{ .{ "a", "7" }, .{ "b", "3" } } },
     .{ .src = "println(1.5, 0.25 + 0.25, [1, 2], (1, \"x\"));", .output = "1.5 0.5 [1,2] (1, x)\n" },
