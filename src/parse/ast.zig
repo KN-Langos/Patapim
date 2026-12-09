@@ -63,6 +63,8 @@ pub const NodeKind = union(enum) {
     function_call: FunctionCall,
     member_access: MemberAccess,
     array_literal: ArrayLiteral,
+    map_literal: MapLiteral,
+    map_entry: MapEntry,
     indexed_access: IndexedAccess,
     struct_literal: StructLiteral,
     variable_ref: NodeId,
@@ -228,6 +230,17 @@ pub const MemberAccess = struct {
 pub const ArrayLiteral = struct {
     elements: []const NodeId,
     spread: ?NodeId,
+};
+
+// A map literal: `#[key: value, ...]`. Its entries are `map_entry` nodes.
+pub const MapLiteral = struct {
+    entries: []const NodeId,
+};
+
+// One `key: value` entry of a map literal. Both are expressions.
+pub const MapEntry = struct {
+    key: NodeId,
+    value: NodeId,
 };
 
 // This is `target[index]`.

@@ -158,6 +158,14 @@ pub fn evalForLoop(self: *Self, node: ast.Node, env: *runtime.Environment) Self.
                 if (!try evalForIteration(self, for_loop.body, env, &scope, for_loop_variable, try self.copyValue(item))) break;
             }
         },
+        .Map => |map| {
+            // The keys the map has now: the body may add or remove keys.
+            const keys = try self.allocator.dupe(runtime.MapKey, map.keys());
+            defer self.allocator.free(keys);
+            for (keys) |key| {
+                if (!try evalForIteration(self, for_loop.body, env, &scope, for_loop_variable, key.value())) break;
+            }
+        },
         .String => |string| {
             // Each character is a slice of the string itself, so it lives as long as the string.
             for (0..string.len) |i| {

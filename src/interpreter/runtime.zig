@@ -17,7 +17,7 @@ pub const Error = error{
 // They are designed to be flexible and can represent integers, floats, booleans, and strings.
 // The type of a runtime value. Declared separately so types inside `RuntimeValue`
 // (like `IntrinsicFunctionValue.params`) can refer to it.
-pub const ValueType = enum { Integer, Float, Boolean, String, Array, Tuple, Null, Function, NativeFunction, IntrinsicFunction, Struct, Enum, EnumVariant, Module };
+pub const ValueType = enum { Integer, Float, Boolean, String, Array, Tuple, Null, Function, NativeFunction, IntrinsicFunction, Struct, Enum, EnumVariant, Module, Map };
 
 pub const RuntimeValue = union(ValueType) {
     Integer: i64,
@@ -36,27 +36,50 @@ pub const RuntimeValue = union(ValueType) {
     Enum: *const EnumType, // The enum itself, e.g. `Color` in `Color.RED`.
     EnumVariant: EnumVariantValue,
     Module: *const ModuleValue, // A file imported with `import "x.brr" as x;`.
+    Map: *MapValue, // `#[key: value, ...]`. Maps are references, like arrays.
 
     // Converts the RuntimeValue to a string representation.
     // This is useful for debugging or displaying values.
     // It allocates memory for the string representation, so it should be used with care.
     pub fn toString(self: RuntimeValue, allocator: std.mem.Allocator) ![]u8 {
-        var printing = std.ArrayList(*const std.ArrayList(RuntimeValue)).init(allocator);
+        var printing = std.ArrayList(*const anyopaque).init(allocator);
         defer printing.deinit();
         return self.toStringIn(allocator, &printing);
     }
 
-    // `printing` holds the arrays being printed, so an array that contains itself
-    // (arrays are references) prints as `[...]` instead of recursing forever.
-    fn toStringIn(self: RuntimeValue, allocator: std.mem.Allocator, printing: *std.ArrayList(*const std.ArrayList(RuntimeValue))) ![]u8 {
+    // `printing` holds the arrays and maps being printed, so one that contains itself
+    // (they are references) prints as `[...]` or `#[...]` instead of recursing forever.
+    fn toStringIn(self: RuntimeValue, allocator: std.mem.Allocator, printing: *std.ArrayList(*const anyopaque)) ![]u8 {
         return switch (self) {
             .Integer => |i| std.fmt.allocPrint(allocator, "{}", .{i}),
             .Float => |f| std.fmt.allocPrint(allocator, "{}", .{floatText(f)}),
             .Boolean => |b| std.fmt.allocPrint(allocator, "{}", .{b}),
             .String => |s| allocator.dupe(u8, s),
+            .Map => |map| {
+                for (printing.items) |outer| {
+                    if (outer == @as(*const anyopaque, map)) return allocator.dupe(u8, "#[...]");
+                }
+                try printing.append(map);
+                defer _ = printing.pop();
+
+                var string = std.ArrayList(u8).init(allocator);
+                defer string.deinit();
+                try string.appendSlice("#[");
+                var entries = map.iterator();
+                var index: usize = 0;
+                while (entries.next()) |entry| : (index += 1) {
+                    const key = try entry.key_ptr.value().toStringIn(allocator, printing);
+                    defer allocator.free(key);
+                    const value = try entry.value_ptr.toStringIn(allocator, printing);
+                    defer allocator.free(value);
+                    try string.writer().print("{s}{s}: {s}", .{ if (index == 0) "" else ", ", key, value });
+                }
+                try string.append(']');
+                return string.toOwnedSlice();
+            },
             .Array => |array| {
                 for (printing.items) |outer| {
-                    if (outer == array) return allocator.dupe(u8, "[...]");
+                    if (outer == @as(*const anyopaque, array)) return allocator.dupe(u8, "[...]");
                 }
                 try printing.append(array);
                 defer _ = printing.pop();
@@ -141,6 +164,63 @@ pub const RuntimeValue = union(ValueType) {
     }
 };
 
+// A map: keys in insertion order (`ArrayHashMap`), so printing and `for` loops are predictable.
+pub const MapValue = std.ArrayHashMap(MapKey, RuntimeValue, MapKey.Context, true);
+
+// The values that can be map keys (#133). Floats aren't keys: NaN and 1 vs 1.0 make them unreliable.
+pub const MapKey = union(enum) {
+    string: []const u8,
+    integer: i64,
+    boolean: bool,
+    variant: EnumVariantValue,
+
+    // The key for `value`, or null if `value` can't be a key.
+    pub fn from(runtime_value: RuntimeValue) ?MapKey {
+        return switch (runtime_value) {
+            .String => |s| .{ .string = s },
+            .Integer => |i| .{ .integer = i },
+            .Boolean => |b| .{ .boolean = b },
+            .EnumVariant => |v| .{ .variant = v },
+            else => null,
+        };
+    }
+
+    pub fn value(self: MapKey) RuntimeValue {
+        return switch (self) {
+            .string => |s| .{ .String = s },
+            .integer => |i| .{ .Integer = i },
+            .boolean => |b| .{ .Boolean = b },
+            .variant => |v| .{ .EnumVariant = v },
+        };
+    }
+
+    pub const Context = struct {
+        pub fn hash(_: Context, key: MapKey) u32 {
+            var hasher = std.hash.Wyhash.init(@intFromEnum(key));
+            switch (key) {
+                .string => |s| hasher.update(s),
+                .integer => |i| hasher.update(std.mem.asBytes(&i)),
+                .boolean => |b| hasher.update(&.{@intFromBool(b)}),
+                .variant => |v| {
+                    hasher.update(std.mem.asBytes(&v.type));
+                    hasher.update(std.mem.asBytes(&v.index));
+                },
+            }
+            return @truncate(hasher.final());
+        }
+
+        pub fn eql(_: Context, a: MapKey, b: MapKey, _: usize) bool {
+            if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
+            return switch (a) {
+                .string => |s| std.mem.eql(u8, s, b.string),
+                .integer => |i| i == b.integer,
+                .boolean => |x| x == b.boolean,
+                .variant => |v| v.type == b.variant.type and v.index == b.variant.index,
+            };
+        }
+    };
+};
+
 // How floats are printed (#201): plain decimal for 1e-4 <= |x| < 1e16, otherwise the shortest
 // form with an exponent, e.g. `1e300` and `1.5e-7`. Both forms parse back to the same float.
 pub fn floatText(value: f64) FloatText {
@@ -217,11 +297,13 @@ pub const IntrinsicFunctionValue = struct {
     pub const Receiver = union(enum) {
         array: *std.ArrayList(RuntimeValue),
         string: []const u8,
+        map: *MapValue,
 
         pub fn value(self: Receiver) RuntimeValue {
             return switch (self) {
                 .array => |array| .{ .Array = array },
                 .string => |string| .{ .String = string },
+                .map => |map| .{ .Map = map },
             };
         }
     };

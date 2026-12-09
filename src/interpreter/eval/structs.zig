@@ -198,6 +198,12 @@ pub fn evalMember(self: *Self, node: ast.Node, env: *runtime.Environment) Self.E
             const this: runtime.IntrinsicFunctionValue.Receiver = if (target == .Array) .{ .array = target.Array } else .{ .string = target.String };
             return .{ .intrinsic = .{ .function = &methods.values()[i], .this = this } };
         }
+    } else if (target == .Map) {
+        const name = member.kind.identifier;
+        if (std.mem.eql(u8, name, "len")) return .{ .value = .{ .Integer = @intCast(target.Map.count()) } };
+        if (intrinsics.map_methods.getIndex(name)) |i| {
+            return .{ .intrinsic = .{ .function = &intrinsics.map_methods.values()[i], .this = .{ .map = target.Map } } };
+        }
     } else if (target == .Tuple and member.kind == .integer_literal) {
         if (member.kind.integer_literal >= target.Tuple.len) {
             return self.report(.tuple_index_out_of_bounds, node.span, .{member.kind.integer_literal});

@@ -212,6 +212,7 @@ pub fn isTruthy(value: runtime.RuntimeValue) bool {
         .Float => |f| f != 0.0,
         .String => |s| s.len != 0,
         .Array => |a| a.items.len != 0,
+        .Map => |m| m.count() != 0,
         else => false, // Other types are considered falsey.
     };
 }

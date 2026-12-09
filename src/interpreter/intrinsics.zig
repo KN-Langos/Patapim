@@ -40,6 +40,14 @@ pub const array_methods = std.StaticStringMap(runtime.IntrinsicFunctionValue).in
     .{ "sort", runtime.IntrinsicFunctionValue{ .name = "sort", .ptr = arraySort } },
 });
 
+// Methods of maps, e.g. `m.has(key)`. `len` is a field, see `evalMember`.
+pub const map_methods = std.StaticStringMap(runtime.IntrinsicFunctionValue).initComptime(.{
+    .{ "has", runtime.IntrinsicFunctionValue{ .name = "has", .ptr = mapHas } },
+    .{ "remove", runtime.IntrinsicFunctionValue{ .name = "remove", .ptr = mapRemove } },
+    .{ "keys", runtime.IntrinsicFunctionValue{ .name = "keys", .ptr = mapKeys, .params = &.{} } },
+    .{ "values", runtime.IntrinsicFunctionValue{ .name = "values", .ptr = mapValues, .params = &.{} } },
+});
+
 // Methods of strings, e.g. `s.trim()`. `len` is a field, see `evalMemberAccess`.
 // Strings are bytes: lengths and indexes count bytes, not characters.
 pub const string_methods = std.StaticStringMap(runtime.IntrinsicFunctionValue).initComptime(.{
@@ -254,6 +262,40 @@ fn expectIndex(interpreter: *Interpreter, span: Span, arg: RuntimeValue, limit: 
     return @intCast(arg.Integer);
 }
 
+// Map methods (#133).
+
+fn mapHas(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    try expectArgCount(interpreter, span, args, 1);
+    return .{ .Boolean = this.?.Map.contains(try mapKey(interpreter, span, args[0])) };
+}
+
+// `m.remove(key)`: removes the key and returns its value, or `null` if it wasn't there.
+// The other keys keep their order.
+fn mapRemove(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    try expectArgCount(interpreter, span, args, 1);
+    const removed = this.?.Map.fetchOrderedRemove(try mapKey(interpreter, span, args[0])) orelse return .Null;
+    return removed.value;
+}
+
+// `m.keys()`: a new array with the keys, in insertion order.
+fn mapKeys(this: ?RuntimeValue, _: []const RuntimeValue, interpreter: *Interpreter, _: Span) Error!RuntimeValue {
+    const result = try newArray(interpreter);
+    for (this.?.Map.keys()) |key| try result.append(key.value());
+    return .{ .Array = result };
+}
+
+// `m.values()`: a new array with the values, in insertion order.
+fn mapValues(this: ?RuntimeValue, _: []const RuntimeValue, interpreter: *Interpreter, _: Span) Error!RuntimeValue {
+    const result = try newArray(interpreter);
+    for (this.?.Map.values()) |value| try result.append(try interpreter.copyValue(value));
+    return .{ .Array = result };
+}
+
+// `value` as a map key, or a diagnostic if it can't be one.
+pub fn mapKey(interpreter: *Interpreter, span: Span, value: RuntimeValue) Error!runtime.MapKey {
+    return runtime.MapKey.from(value) orelse interpreter.report(.invalid_map_key, span, .{@tagName(value)});
+}
+
 // Argument types of the string methods are checked by the caller (`params`).
 
 fn contains(this: ?RuntimeValue, args: []const RuntimeValue, _: *Interpreter, _: Span) Error!RuntimeValue {
@@ -353,7 +395,8 @@ fn len(_: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, 
         .String => |string| string.len,
         .Array => |array| array.items.len,
         .Tuple => |tuple| tuple.len,
-        else => return typeError(interpreter, span, "a string, array or tuple", args[0]),
+        .Map => |map| map.count(),
+        else => return typeError(interpreter, span, "a string, array, tuple or map", args[0]),
     }) };
 }
 
@@ -373,6 +416,7 @@ fn typeName(_: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpre
         .Enum => "enum",
         .EnumVariant => |variant| variant.type.name,
         .Module => "module",
+        .Map => "map",
     } };
 }
 
