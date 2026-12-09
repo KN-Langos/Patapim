@@ -1,0 +1,92 @@
+# .github/workflows/release.yml
+# Pushing a tag like `v0.0.1` builds Patapim for every platform and publishes a GitHub release.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-linux
+            archive: tar.gz
+          - target: aarch64-linux
+            archive: tar.gz
+          - target: x86_64-windows
+            archive: zip
+          - target: x86_64-macos
+            archive: tar.gz
+          - target: aarch64-macos
+            archive: tar.gz
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - name: Check the tag matches build.zig.zon
+        run: |
+          version=$(sed -n 's/^ *\.version = "\([^"]*\)".*/\1/p' build.zig.zon)
+          if [ "v$version" != "${{ github.ref_name }}" ]; then
+            echo "::error::Tag ${{ github.ref_name }} does not match version $version in build.zig.zon."
+            exit 1
+          fi
+
+      # Zig cross-compiles, so one Linux runner builds every target.
+      - name: Build
+        run: zig build -Doptimize=ReleaseFast -Dtarget=${{ matrix.target }} -p out
+
+      - name: Package
+        run: |
+          name=patapim-${{ github.ref_name }}-${{ matrix.target }}
+          mkdir -p "$name"
+          cp -r out/bin/. "$name"/
+          cp LICENSE README.md CHANGELOG.md "$name"/
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            zip -r "$name.zip" "$name"
+          else
+            tar -czf "$name.tar.gz" "$name"
+          fi
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: patapim-*.*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download builds
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # The release text is this version's section of CHANGELOG.md.
+      - name: Release notes
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          awk -v v="$version" '$0 ~ "^## \\[?" v "[] ]" {found=1; next} found && /^## / {exit} found' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "See CHANGELOG.md." > notes.md; fi
+
+      - name: Publish
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Patapim $GITHUB_REF_NAME" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -69,6 +69,13 @@ zig build test
 
 Wersja debug (zwykłe `zig build`) jest **20–90× wolniejsza** od `ReleaseFast`, ponieważ sprawdza błędy i wycieki pamięci i nie jest optymalizowana. Do mierzenia wydajności zawsze używaj wersji `ReleaseFast` (albo `ReleaseSafe`, która zachowuje sprawdzanie błędów).
 
+### Wydanie nowej wersji
+1. Ustaw wersję w `build.zig.zon` (jedyne miejsce z numerem wersji, `patapim --help` czyta ją stamtąd).
+2. Przenieś zmiany z sekcji `Unreleased` w `CHANGELOG.md` do nowej sekcji `## [X.Y.Z] - RRRR-MM-DD`.
+3. Po zmergowaniu `development` do `main` utwórz tag `vX.Y.Z` na `main` i wypchnij go: `git tag v0.0.1 && git push origin v0.0.1`.
+
+Workflow `release.yml` zbuduje Patapim dla Linuksa, Windowsa i macOS (razem z `lib/`) i opublikuje wydanie na GitHubie z opisem z `CHANGELOG.md`.
+
 ---
 
 ## 📫 Kontakt i współpraca
@@ -83,7 +90,7 @@ Napisz do nas:
 
 ## 📝 Licencja
 
-Licencja projektu zostanie określona w późniejszym etapie.
+Patapim jest udostępniany na licencji MIT, zobacz plik [LICENSE](LICENSE).
 
 ---
 

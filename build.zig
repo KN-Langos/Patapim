@@ -37,6 +37,12 @@ pub fn build(b: *std.Build) void {
     // Link and configure everything.
     exe_mod.addImport("patapim", lib_mod);
 
+    // The version in build.zig.zon is the only one: the CLI's `--version` reads it from here.
+    const package = std.zon.parse.fromSlice(struct { version: []const u8 }, b.allocator, @embedFile("build.zig.zon"), null, .{ .ignore_unknown_fields = true }) catch @panic("build.zig.zon has no valid version");
+    const version_options = b.addOptions();
+    version_options.addOption([]const u8, "version", package.version);
+    exe_mod.addOptions("version", version_options);
+
     // Tests import the standard library from the source tree.
     const build_options = b.addOptions();
     build_options.addOption([]const u8, "stdlib_path", b.path("lib").getPath(b));

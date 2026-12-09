@@ -6,7 +6,7 @@ pub fn build(allocator: std.mem.Allocator) !*zli.Command {
     const root = try zli.Command.init(allocator, .{
         .name = "patapim",
         .description = "Interpreter for Patapim programming language.",
-        .version = comptime try std.SemanticVersion.parse("1.0.0-prealpha"),
+        .version = comptime std.SemanticVersion.parse(@import("version").version) catch unreachable,
     }, showHelp);
 
     try root.addCommands(&.{
