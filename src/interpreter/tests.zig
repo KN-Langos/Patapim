@@ -246,6 +246,9 @@ const test_cases = [_]TestCase{
     // Structs.
     .{ .src = "struct P { x, y, fn sum() { return this.x + this.y; } } brr p = P { x: 1, y: 2 }; p.x = 10; brr a = p.x; brr s = p.sum();", .expect = &.{ .{ "a", "10" }, .{ "s", "12" } } },
     .{ .src = "struct P { x, } brr p = P { x: 1 }; brr a = p.nope;", .diagnostic = .unknown_field_or_method },
+    // Methods taken as values stay bound to their target (#185).
+    .{ .src = "struct P { x, fn get() { return this.x; } fn inc() { this.x += 1; } } brr p = P { x: 1 }; brr g = p.get; brr i = p.inc; i(); brr r = g(); brr a = [1]; brr push = a.push; push(2); brr t = \"ab\".toUpper;", .expect = &.{ .{ "r", "2" }, .{ "a", "[1,2]" } } },
+    .{ .src = "struct P { x, fn inc() { this.x += 1; } } const c = P { x: 1 }; brr i = c.inc; i();", .diagnostic = .assign_to_immutable },
     .{ .src = "struct P { x, } brr p = P { y: 1 };", .diagnostic = .unknown_struct_field },
     // Structs are values: storing one copies it (#119).
     .{ .src = "struct P { x, } brr p = P { x: 1 }; brr q = p; q.x = 2; brr a = p.x; brr b = q.x;", .expect = &.{ .{ "a", "1" }, .{ "b", "2" } } },
@@ -574,9 +577,9 @@ fn runNative(src: []const u8, output: *std.ArrayList(u8)) !?[]const u8 {
     const any: []const runtime.NativeFunctionValue.Arg = &.{};
     const two: []const runtime.NativeFunctionValue.Arg = &.{ .{ .name = "a", .type = .Unknown }, .{ .name = "b", .type = .Unknown } };
     const one: []const runtime.NativeFunctionValue.Arg = &.{.{ .name = "a", .type = .Unknown }};
-    try interpreter.global_env.define("add", .{ .NativeFunction = .{ .name = "add", .parameters = two, .fn_ptr = &nativeAdd } }, false);
-    try interpreter.global_env.define("echo", .{ .NativeFunction = .{ .name = "echo", .parameters = one, .fn_ptr = &nativeEcho } }, false);
-    try interpreter.global_env.define("bad", .{ .NativeFunction = .{ .name = "bad", .parameters = any, .fn_ptr = &nativeBadTag } }, false);
+    try interpreter.global_env.define("add", .{ .NativeFunction = &.{ .name = "add", .parameters = two, .fn_ptr = &nativeAdd } }, false);
+    try interpreter.global_env.define("echo", .{ .NativeFunction = &.{ .name = "echo", .parameters = one, .fn_ptr = &nativeEcho } }, false);
+    try interpreter.global_env.define("bad", .{ .NativeFunction = &.{ .name = "bad", .parameters = any, .fn_ptr = &nativeBadTag } }, false);
 
     interpreter.interpret(module) catch return interpreter.diagnostic_log.getLast().code.?;
     return null;
@@ -593,4 +596,9 @@ test "Native functions receive and return NativeValues" {
     try std.testing.expectEqualStrings(diagnostics.code(diagnostics.Interpreter.native_argument_unsupported), (try runNative("echo([1]);", &output)).?);
     try std.testing.expectEqualStrings(diagnostics.code(diagnostics.Interpreter.native_argument_unsupported), (try runNative("struct P { x, } echo(P { x: 1 });", &output)).?);
     try std.testing.expectEqualStrings(diagnostics.code(diagnostics.Interpreter.native_invalid_result), (try runNative("bad();", &output)).?);
+}
+
+// Every value is copied often, so keep it small (#185).
+test "RuntimeValue stays small" {
+    try std.testing.expect(@sizeOf(runtime.RuntimeValue) <= 24);
 }

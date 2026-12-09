@@ -28,13 +28,14 @@ pub const RuntimeValue = union(ValueType) {
     Tuple: []const RuntimeValue,
     // `null`, also the result of a function without `return`.
     Null: void,
-    Function: FunctionValue,
-    NativeFunction: NativeFunctionValue,
-    IntrinsicFunction: IntrinsicFunctionValue,
+    // Larger values are kept behind pointers, so every value fits in 24 bytes (#185).
+    Function: *const FunctionValue,
+    NativeFunction: *const NativeFunctionValue,
+    IntrinsicFunction: *const IntrinsicFunctionValue,
     Struct: StructValue,
     Enum: *const EnumType, // The enum itself, e.g. `Color` in `Color.RED`.
     EnumVariant: EnumVariantValue,
-    Module: ModuleValue, // A file imported with `import "x.brr" as x;`.
+    Module: *const ModuleValue, // A file imported with `import "x.brr" as x;`.
 
     // Converts the RuntimeValue to a string representation.
     // This is useful for debugging or displaying values.
@@ -230,7 +231,7 @@ pub const This = union(enum) {
 pub const EnumType = struct {
     name: []const u8,
     variants: []const []const u8,
-    methods: std.StringHashMap(FunctionValue),
+    methods: std.StringHashMap(*const FunctionValue),
 
     pub fn variantIndex(self: *const EnumType, name: []const u8) ?usize {
         for (self.variants, 0..) |variant, i| {
@@ -268,7 +269,7 @@ pub const EnumVariantValue = struct {
 pub const StructType = struct {
     name: []const u8, // The name of the structure.
     fields: [][]const u8, // The fields of the structure, represented as a list of field names.
-    methods: std.StringHashMap(FunctionValue), // The methods of the structure, mapped by method names.
+    methods: std.StringHashMap(*const FunctionValue), // The methods of the structure, mapped by method names.
     environment: *Environment, // The environment in which the structure was defined.
 
     pub fn hasField(self: *const StructType, field_name: []const u8) bool {
