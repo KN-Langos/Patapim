@@ -85,9 +85,13 @@ pub fn evalSwitch(self: *Self, node: ast.Node, env: *runtime.Environment) Self.E
         } else false;
 
         if (matches) {
-            _ = try self.evalNode(case.body, env);
-            break;
+            const value = try self.evalNode(case.body, env);
+            return if (switch_statement.is_expression) value else .Null;
         }
+    }
+    // A switch used as a value must produce one; a statement may match nothing.
+    if (switch_statement.is_expression) {
+        return self.report(.no_switch_case_matched, node.span, .{try subject.toString(self.mem_alloc_arena.allocator())});
     }
     return .Null;
 }

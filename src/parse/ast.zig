@@ -200,6 +200,7 @@ pub const WhileLoop = struct {
 pub const Switch = struct {
     subject: NodeId,
     cases: []const NodeId, // `switch_case` nodes, in order. An `else` case is always last.
+    is_expression: bool = false, // Used as a value, e.g. `brr x = switch (y) { ... };` (#171).
 };
 
 // One case of a switch: `values => body`.

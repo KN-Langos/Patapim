@@ -95,6 +95,24 @@ describe(9);           // other
   - Cases are separated by commas. The comma after a block is optional.
   - Statements like `return`, `break` or `continue` go in a block: `3 => { break; }`. They apply to the enclosing function or loop, not to the switch.
 
+### Switch Expressions
+A `switch` can also be used as a value. Its value is the value of the matching case:
+
+```
+fn name(c) {
+    return switch (c) {
+        Color.RED => "red",
+        Color.GREEN, Color.BLUE => "cool",
+        else => "other",
+    };
+}
+```
+
+- Every case body must be an expression. A block is an error (P009).
+- If no case matches and there is no `else`, it is an error (I049), so a forgotten case (e.g. a new enum variant) doesn't go unnoticed. Write `else => null` to allow no match.
+- A switch expression is a single value, like a parenthesized expression: `1 + switch (n) { 1 => 10, 2 => 20 } * 2` is `1 + (switch ...) * 2`.
+- A `switch` at the start of a statement is a switch statement, whose value is unused.
+
 ## Truthy and Falsy Values
 Patapim evaluates conditions using truthy/falsy rules:
 
