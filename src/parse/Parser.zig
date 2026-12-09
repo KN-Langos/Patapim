@@ -98,6 +98,17 @@ fn advance(self: *Self) !Token {
 // Advance parser by one token and expect token to be of given type.
 // If token type does not match, this function will return an error.
 // If token type matches, this function will return the token.
+// Types of native function parameters, e.g. `native "lib.so" fn f(a: int);`.
+const parameter_types = std.StaticStringMap(ast.Type).initComptime(.{
+    .{ "int", .Int },
+    .{ "float", .Float },
+    .{ "bool", .Bool },
+    .{ "string", .String },
+    .{ "function", .Function },
+    .{ "array", .Array },
+    .{ "tuple", .Tuple },
+});
+
 fn expect(self: *Self, expected_type: TokenType) Self.Error!Token {
     if ((try self.peek()).type == expected_type)
         return try self.advance()
@@ -486,16 +497,10 @@ pub fn parseMaybeNativeFunctionDeclStatement(self: *Self) !?usize {
         // Types are optional. Assumed to be `unknown` if not provided.
         var type_value: ast.Type = .Unknown;
         if (try self.maybe(.COLON) != null) {
-            type_value = switch ((try self.advance()).type) {
-                .KW_INT => .Int,
-                .KW_FLOAT => .Float,
-                .KW_BOOL => .Bool,
-                .KW_STRING => .String,
-                .KW_FUNCTION_TYPE => .Function,
-                .KW_ARRAY_TYPE => .Array,
-                .KW_TUPLE_TYPE => .Tuple,
-                else => return error.UnexpectedToken,
-            };
+            // Type names aren't keywords, so `int` and `float` can also be functions.
+            const type_name = try self.expect(.IDENTIFIER);
+            type_value = parameter_types.get(type_name.lexeme) orelse
+                return self.report(.unknown_parameter_type, type_name.span, .{type_name.lexeme});
         }
 
         const param = try self.tree.addNode(.{
@@ -1887,6 +1892,7 @@ test "Diagnostics name tokens and numbers readably" {
         .{ "brr a = 0b2;", "L006", "Invalid number literal. Expected binary number after '0b'." },
         .{ "brr a = 0o", "L007", "Invalid number literal. Expected octal number after '0o'." },
         .{ "brr a = 99999999999999999999;", "L017", "Integer literal is too large: integers have 64 bits." },
+        .{ "native \"lib.so\" fn f(a: integer);", "P008", "Unknown type 'integer'. Types are int, float, bool, string, function, array and tuple." },
     };
     for (cases) |case| {
         var lexer: Lexer = .{ .source = case[0] };

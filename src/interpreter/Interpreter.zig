@@ -72,6 +72,8 @@ call_depth: usize = 0,
 max_call_depth: usize = 2000,
 // Where `print` and `println` write. Null means stdout.
 output: ?std.io.AnyWriter = null,
+// Where `input` reads. Null means stdin.
+input: ?std.io.AnyReader = null,
 // The loaded files, needed to run imports. Null if the program has no imports.
 program: ?*const Program = null,
 // Imported files that already ran, so each runs only once.
@@ -225,6 +227,7 @@ pub const Error = error{
     NativeFunctionLoadError,
     InvalidTypeForRange,
     OutputError,
+    InputError,
     // Control flow, see `return_value`.
     Break,
     Continue,

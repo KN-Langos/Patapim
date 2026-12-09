@@ -113,6 +113,7 @@ pub const Parser = enum(u16) {
     misplaced_pub = 5,
     misplaced_else = 6,
     invalid_closure_parameter = 7,
+    unknown_parameter_type = 8,
 
     pub const prefix = "P";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .magenta };
@@ -123,6 +124,7 @@ pub const Parser = enum(u16) {
             .expected_statement => .{ .message = "Expected statement, but found something else.", .label = "Found this instead.", .err = error.ExpectedStatement },
             .expected_expression_atom => .{ .message = "Expected an expression atom.", .label = "Found this instead.", .err = error.ExpectedExpressionAtom },
             .empty_parentheses => .{ .message = "Unexpected empty parentheses.", .label = "Found empty parentheses.", .err = error.UnexpectedToken },
+            .unknown_parameter_type => .{ .message = "Unknown type '{s}'. Types are int, float, bool, string, function, array and tuple.", .label = "Unknown type.", .err = error.UnexpectedToken },
             .invalid_closure_parameter => .{ .message = "Closure parameters must be names.", .label = "Not a name.", .err = error.UnexpectedToken },
             .misplaced_else => .{ .message = "'else' must be the last case of a switch.", .label = "Case after 'else', or a second 'else'.", .err = error.UnexpectedToken },
             .misplaced_pub => .{ .message = "'pub' is only allowed before a top-level fn, struct, enum, const, brr or native declaration.", .label = "Not allowed here.", .err = error.UnexpectedToken },
