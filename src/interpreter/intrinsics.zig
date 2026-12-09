@@ -6,6 +6,7 @@ const Error = Interpreter.Error;
 const runtime = @import("runtime.zig");
 const RuntimeValue = runtime.RuntimeValue;
 const Span = common.Span;
+const operators = @import("eval/operators.zig");
 
 // Built-in functions available in every program.
 // They are looked up only when a name is not defined in any scope,
@@ -24,6 +25,18 @@ pub const builtins = std.StaticStringMap(runtime.IntrinsicFunctionValue).initCom
 // Methods of arrays, e.g. `a.push(1)`. `len` is a field, see `evalMemberAccess`.
 pub const array_methods = std.StaticStringMap(runtime.IntrinsicFunctionValue).initComptime(.{
     .{ "push", runtime.IntrinsicFunctionValue{ .name = "push", .ptr = arrayPush } },
+    .{ "pop", runtime.IntrinsicFunctionValue{ .name = "pop", .ptr = arrayPop, .params = &.{} } },
+    .{ "insert", runtime.IntrinsicFunctionValue{ .name = "insert", .ptr = arrayInsert } },
+    .{ "remove", runtime.IntrinsicFunctionValue{ .name = "remove", .ptr = arrayRemove, .params = &.{.Integer} } },
+    .{ "contains", runtime.IntrinsicFunctionValue{ .name = "contains", .ptr = arrayContains } },
+    .{ "indexOf", runtime.IntrinsicFunctionValue{ .name = "indexOf", .ptr = arrayIndexOf } },
+    .{ "slice", runtime.IntrinsicFunctionValue{ .name = "slice", .ptr = arraySlice, .params = &.{ .Integer, .Integer } } },
+    .{ "reverse", runtime.IntrinsicFunctionValue{ .name = "reverse", .ptr = arrayReverse, .params = &.{} } },
+    .{ "join", runtime.IntrinsicFunctionValue{ .name = "join", .ptr = arrayJoin, .params = &.{.String} } },
+    .{ "map", runtime.IntrinsicFunctionValue{ .name = "map", .ptr = arrayMap } },
+    .{ "filter", runtime.IntrinsicFunctionValue{ .name = "filter", .ptr = arrayFilter } },
+    .{ "reduce", runtime.IntrinsicFunctionValue{ .name = "reduce", .ptr = arrayReduce } },
+    .{ "sort", runtime.IntrinsicFunctionValue{ .name = "sort", .ptr = arraySort } },
 });
 
 // Methods of strings, e.g. `s.trim()`. `len` is a field, see `evalMemberAccess`.
@@ -44,6 +57,200 @@ fn arrayPush(this: ?RuntimeValue, values: []const RuntimeValue, interpreter: *In
     var array = this.?.Array;
     for (values) |value| try array.append(try interpreter.copyValue(value));
     return .Null;
+}
+
+// Array methods. Argument types listed in `params` are checked by the caller; the others here.
+// Methods that call a function (`map`, `filter`, `reduce`) visit only the elements the array
+// had when they started, and stop early if the function makes the array shorter.
+
+fn arrayPop(this: ?RuntimeValue, _: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    return this.?.Array.pop() orelse interpreter.report(.pop_empty_array, span, .{});
+}
+
+// `a.insert(i, x)`: inserts `x` before index `i`; `i` may be `a.len` to append.
+fn arrayInsert(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    const array = this.?.Array;
+    try expectArgCount(interpreter, span, args, 2);
+    const index = try expectIndex(interpreter, span, args[0], array.items.len + 1);
+    try array.insert(index, try interpreter.copyValue(args[1]));
+    return .Null;
+}
+
+// `a.remove(i)`: removes the element at `i` and returns it.
+fn arrayRemove(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    const array = this.?.Array;
+    return array.orderedRemove(try expectIndex(interpreter, span, args[0], array.items.len));
+}
+
+fn arrayContains(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    try expectArgCount(interpreter, span, args, 1);
+    return .{ .Boolean = findElement(this.?.Array.items, args[0]) != null };
+}
+
+// Index of the first element equal to the argument (by `==`), or `null`.
+fn arrayIndexOf(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    try expectArgCount(interpreter, span, args, 1);
+    const index = findElement(this.?.Array.items, args[0]) orelse return .Null;
+    return .{ .Integer = @intCast(index) };
+}
+
+// Values that `==` can't compare (e.g. a string and a number) are not equal.
+fn findElement(items: []const RuntimeValue, value: RuntimeValue) ?usize {
+    for (items, 0..) |item, i| {
+        if (operators.valuesEqual(item, value) orelse false) return i;
+    }
+    return null;
+}
+
+// `a.slice(start, end)`: a new array with the elements from `start` up to, not including, `end`.
+fn arraySlice(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    const items = this.?.Array.items;
+    const start = args[0].Integer;
+    const end = args[1].Integer;
+    if (start < 0 or end < start or end > items.len) {
+        return interpreter.report(.slice_out_of_bounds, span, .{ start, end, items.len });
+    }
+    const result = try newArray(interpreter);
+    for (items[@intCast(start)..@intCast(end)]) |item| try result.append(try interpreter.copyValue(item));
+    return .{ .Array = result };
+}
+
+fn arrayReverse(this: ?RuntimeValue, _: []const RuntimeValue, _: *Interpreter, _: Span) Error!RuntimeValue {
+    std.mem.reverse(RuntimeValue, this.?.Array.items);
+    return .Null;
+}
+
+// `a.join(separator)`: the elements as strings, like `print` shows them, with `separator` between.
+fn arrayJoin(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, _: Span) Error!RuntimeValue {
+    var result = std.ArrayList(u8).init(interpreter.mem_alloc_arena.allocator());
+    for (this.?.Array.items, 0..) |item, i| {
+        if (i != 0) try result.appendSlice(args[0].String);
+        if (item == .String) {
+            try result.appendSlice(item.String);
+        } else {
+            const text = try item.toString(interpreter.allocator);
+            defer interpreter.allocator.free(text);
+            try result.appendSlice(text);
+        }
+    }
+    return .{ .String = result.items };
+}
+
+// `a.map(f)`: a new array with `f(element)` for each element.
+fn arrayMap(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    const array = this.?.Array;
+    try expectArgCount(interpreter, span, args, 1);
+    const result = try newArray(interpreter);
+    const count = array.items.len;
+    var i: usize = 0;
+    while (i < count and i < array.items.len) : (i += 1) {
+        const value = try interpreter.callValue(args[0], &.{array.items[i]}, span);
+        try result.append(try interpreter.copyValue(value));
+    }
+    return .{ .Array = result };
+}
+
+// `a.filter(f)`: a new array with the elements for which `f(element)` is true (like an `if` condition).
+fn arrayFilter(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    const array = this.?.Array;
+    try expectArgCount(interpreter, span, args, 1);
+    const result = try newArray(interpreter);
+    const count = array.items.len;
+    var i: usize = 0;
+    while (i < count and i < array.items.len) : (i += 1) {
+        const item = array.items[i];
+        if (operators.isTruthy(try interpreter.callValue(args[0], &.{item}, span))) try result.append(try interpreter.copyValue(item));
+    }
+    return .{ .Array = result };
+}
+
+// `a.reduce(f, initial)`: `f(f(f(initial, a[0]), a[1]), ...)`; `initial` for an empty array.
+fn arrayReduce(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    const array = this.?.Array;
+    try expectArgCount(interpreter, span, args, 2);
+    var accumulator = args[1];
+    const count = array.items.len;
+    var i: usize = 0;
+    while (i < count and i < array.items.len) : (i += 1) {
+        accumulator = try interpreter.callValue(args[0], &.{ accumulator, array.items[i] }, span);
+    }
+    return accumulator;
+}
+
+// `a.sort()` sorts numbers or strings in ascending order. `a.sort(before)` sorts any elements:
+// `before(x, y)` is true (like an `if` condition) if `x` belongs before `y`. The sort is stable.
+fn arraySort(this: ?RuntimeValue, args: []const RuntimeValue, interpreter: *Interpreter, span: Span) Error!RuntimeValue {
+    const array = this.?.Array;
+    if (args.len > 1) return interpreter.report(.argument_count_mismatch, span, .{ 1, args.len });
+
+    // Sort a copy: the compare function could change the array while it is being sorted.
+    const items = try interpreter.allocator.dupe(RuntimeValue, array.items);
+    defer interpreter.allocator.free(items);
+
+    if (args.len == 0) {
+        const all_strings = items.len > 0 and items[0] == .String;
+        for (items) |item| {
+            const ok = if (all_strings) item == .String else item == .Integer or item == .Float;
+            if (!ok) return interpreter.report(.unsortable_array, span, .{ @tagName(items[0]), @tagName(item) });
+        }
+        if (all_strings) std.mem.sort(RuntimeValue, items, {}, stringLess) else std.mem.sort(RuntimeValue, items, {}, numberLess);
+    } else {
+        var context: SortContext = .{ .interpreter = interpreter, .before = args[0], .span = span };
+        std.mem.sort(RuntimeValue, items, &context, SortContext.lessThan);
+        if (context.err) |err| return err;
+    }
+
+    array.clearRetainingCapacity();
+    try array.appendSlice(items);
+    return .Null;
+}
+
+const SortContext = struct {
+    interpreter: *Interpreter,
+    before: RuntimeValue,
+    span: Span,
+    // The first error from the compare function. The sort can't stop, so later compares are skipped.
+    err: ?Error = null,
+
+    fn lessThan(self: *SortContext, a: RuntimeValue, b: RuntimeValue) bool {
+        if (self.err != null) return false;
+        const result = self.interpreter.callValue(self.before, &.{ a, b }, self.span) catch |err| {
+            self.err = err;
+            return false;
+        };
+        return operators.isTruthy(result);
+    }
+};
+
+fn numberLess(_: void, a: RuntimeValue, b: RuntimeValue) bool {
+    if (a == .Integer and b == .Integer) return a.Integer < b.Integer;
+    return asFloat(a) < asFloat(b);
+}
+
+fn asFloat(value: RuntimeValue) f64 {
+    return if (value == .Integer) @floatFromInt(value.Integer) else value.Float;
+}
+
+fn stringLess(_: void, a: RuntimeValue, b: RuntimeValue) bool {
+    return std.mem.order(u8, a.String, b.String) == .lt;
+}
+
+fn newArray(interpreter: *Interpreter) Error!*std.ArrayList(RuntimeValue) {
+    const alloc = interpreter.mem_alloc_arena.allocator();
+    const array = try alloc.create(std.ArrayList(RuntimeValue));
+    array.* = .init(alloc);
+    return array;
+}
+
+fn expectArgCount(interpreter: *Interpreter, span: Span, args: []const RuntimeValue, count: usize) Error!void {
+    if (args.len != count) return interpreter.report(.argument_count_mismatch, span, .{ count, args.len });
+}
+
+// The argument as an index below `limit`.
+fn expectIndex(interpreter: *Interpreter, span: Span, arg: RuntimeValue, limit: usize) Error!usize {
+    if (arg != .Integer) return interpreter.report(.argument_type_mismatch, span, .{ 1, "an integer", @tagName(arg) });
+    if (arg.Integer < 0 or arg.Integer >= limit) return interpreter.report(.index_out_of_bounds, span, .{arg.Integer});
+    return @intCast(arg.Integer);
 }
 
 // Argument types of the string methods are checked by the caller (`params`).

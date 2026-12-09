@@ -191,6 +191,8 @@ pub const Interpreter = enum(u16) {
     call_depth_exceeded = 40,
     native_argument_unsupported = 41,
     native_invalid_result = 42,
+    pop_empty_array = 43,
+    unsortable_array = 44,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -226,7 +228,7 @@ pub const Interpreter = enum(u16) {
             .member_access_on_non_struct => .{ .message = "Cannot access '{s}' on a value of type {s}.", .label = "No such member.", .err = error.RuntimeError },
             .argument_type_mismatch => .{ .message = "Argument {d} must be {s}, but got {s}.", .label = "Wrong argument type.", .err = error.RuntimeError },
             .string_immutable => .{ .message = "Strings can't be changed. Build a new string instead.", .label = "Strings are immutable.", .err = error.RuntimeError },
-            .slice_out_of_bounds => .{ .message = "Slice {d}..{d} is out of bounds for a string of length {d}.", .label = "Slice out of bounds.", .err = error.IndexOutOfBounds },
+            .slice_out_of_bounds => .{ .message = "Slice {d}..{d} is out of bounds for length {d}.", .label = "Slice out of bounds.", .err = error.IndexOutOfBounds },
             .missing_native_library => .{ .message = "Native function '{s}' needs a library, e.g. `native \"lib.so\" fn {s}();`.", .label = "No library given.", .err = error.NativeFunctionLoadError },
             .unknown_enum_variant => .{ .message = "Enum '{s}' has no variant '{s}'.", .label = "Unknown variant.", .err = error.RuntimeError },
             .import_conflict => .{ .message = "Cannot import '{s}': a value with that name already exists here.", .label = "Name already defined.", .err = error.RuntimeError },
@@ -234,6 +236,8 @@ pub const Interpreter = enum(u16) {
             .unknown_module_member => .{ .message = "Module '{s}' has no '{s}'.", .label = "Not in this module.", .err = error.RuntimeError },
             .already_declared => .{ .message = "'{s}' is already declared in this scope.", .label = "Declared again here.", .err = error.RuntimeError },
             .native_argument_unsupported => .{ .message = "Cannot pass a value of type {s} to a native function. Native functions take integers, floats, booleans, strings and null.", .label = "Unsupported argument.", .err = error.RuntimeError },
+            .pop_empty_array => .{ .message = "Cannot pop from an empty array.", .label = "The array is empty.", .err = error.IndexOutOfBounds },
+            .unsortable_array => .{ .message = "Cannot sort {s} and {s} without a compare function. sort() without one takes only numbers or only strings.", .label = "Pass a compare function: sort((a, b) -> { ... }).", .err = error.RuntimeError },
             .native_invalid_result => .{ .message = "Native function '{s}' returned a value with an unknown tag ({d}).", .label = "Called here.", .err = error.RuntimeError },
             .call_depth_exceeded => .{ .message = "Maximum call depth ({d}) exceeded. Is there a recursion without an end?", .label = "Called here.", .err = error.RuntimeError },
             .private_module_member => .{ .message = "'{s}' in module '{s}' is not public. Mark it `pub` to import it.", .label = "Not public.", .err = error.RuntimeError },

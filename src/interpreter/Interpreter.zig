@@ -28,6 +28,7 @@ pub const evalWhile = control_flow.evalWhile;
 pub const evalForLoop = control_flow.evalForLoop;
 pub const evalFunctionDefinition = functions.evalFunctionDefinition;
 pub const evalFunctionCall = functions.evalFunctionCall;
+pub const callValue = functions.callValue;
 pub const evalNativeFunctionDeclaration = functions.evalNativeFunctionDeclaration;
 pub const evalStructDeclaration = structs.evalStructDeclaration;
 pub const evalEnumDeclaration = structs.evalEnumDeclaration;
