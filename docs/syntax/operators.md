@@ -69,7 +69,7 @@ Shifts use only the lowest 6 bits of the shift amount, so it is always between 0
 1 << 65   // → 2
 1 << -1   // → -9223372036854775808   (-1 & 63 = 63)
 ```
-`>>` is an arithmetic shift, it keeps the sign (`-8 >> 1 → -4`). Division or modulo by zero is an error.
+`>>` is an arithmetic shift, it keeps the sign (`-8 >> 1 → -4`). Division or modulo by zero is an error, for floats too (`1 / 0.0`, `0.0 / 0.0`).
 
 ### 5. Assignment Operators
 ```
