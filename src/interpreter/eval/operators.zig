@@ -55,7 +55,7 @@ fn applyBinaryOperator(self: *Self, node: ast.Node, left: runtime.RuntimeValue, 
             return .{ .String = switch (right) {
                 .String => |rs| try std.mem.concat(alloc, u8, &.{ left.String, rs }),
                 .Integer => |ri| try std.fmt.allocPrint(alloc, "{s}{d}", .{ left.String, ri }),
-                .Float => |rf| try std.fmt.allocPrint(alloc, "{s}{d}", .{ left.String, rf }),
+                .Float => |rf| try std.fmt.allocPrint(alloc, "{s}{}", .{ left.String, runtime.floatText(rf) }),
                 else => return error.InvalidTypeForBinaryOperation,
             } };
         },

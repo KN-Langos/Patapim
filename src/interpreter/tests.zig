@@ -76,6 +76,9 @@ const test_cases = [_]TestCase{
     // Built-ins are shadowed by user definitions; type names are not keywords.
     .{ .src = "fn len(x) { return 7; } brr a = len([1]); brr string = \"s\"; brr int = 3; brr b = int;", .expect = &.{ .{ "a", "7" }, .{ "b", "3" } } },
     .{ .src = "println(1.5, 0.25 + 0.25, [1, 2], (1, \"x\"));", .output = "1.5 0.5 [1,2] (1, x)\n" },
+    // Very large and very small floats print with an exponent (#201).
+    .{ .src = "println(1e300, -1e300, 1e-10, 1.5e-7, 1e16, 9999999999999998.0, 0.0001, 0.00001, 123456.75, 0.1, 2.0, 0.0);", .output = "1e300 -1e300 1e-10 1.5e-7 1e16 9999999999999998 0.0001 1e-5 123456.75 0.1 2 0\n" },
+    .{ .src = "brr a = str(1e300); brr b = \"x\" + 1e-10; brr c = [1e20, 0.5].join(\" \"); brr d = float(str(1.7976931348623157e308)) == 1.7976931348623157e308; brr e = float(str(5e-324)) == 5e-324;", .expect = &.{ .{ "a", "1e300" }, .{ "b", "x1e-10" }, .{ "c", "1e20 0.5" }, .{ "d", "true" }, .{ "e", "true" } } },
     .{ .src = "for (i in 0..3) { println(i); }", .output = "0\n1\n2\n" },
     // Functions print readably (#180).
     .{ .src = "fn f(a, b) {} struct P { x, fn get() {} } brr p = P { x: 1 }; println(f, (x) -> {}, println, p.get, [1].push);", .output = "fn f(a, b) fn(x) builtin println fn get() builtin push\n" },

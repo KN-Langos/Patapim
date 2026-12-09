@@ -51,7 +51,7 @@ pub const RuntimeValue = union(ValueType) {
     fn toStringIn(self: RuntimeValue, allocator: std.mem.Allocator, printing: *std.ArrayList(*const std.ArrayList(RuntimeValue))) ![]u8 {
         return switch (self) {
             .Integer => |i| std.fmt.allocPrint(allocator, "{}", .{i}),
-            .Float => |f| std.fmt.allocPrint(allocator, "{d}", .{f}),
+            .Float => |f| std.fmt.allocPrint(allocator, "{}", .{floatText(f)}),
             .Boolean => |b| std.fmt.allocPrint(allocator, "{}", .{b}),
             .String => |s| allocator.dupe(u8, s),
             .Array => |array| {
@@ -138,6 +138,22 @@ pub const RuntimeValue = union(ValueType) {
                 return string.toOwnedSlice();
             },
         };
+    }
+};
+
+// How floats are printed (#201): plain decimal for 1e-4 <= |x| < 1e16, otherwise the shortest
+// form with an exponent, e.g. `1e300` and `1.5e-7`. Both forms parse back to the same float.
+pub fn floatText(value: f64) FloatText {
+    return .{ .value = value };
+}
+
+pub const FloatText = struct {
+    value: f64,
+
+    pub fn format(self: FloatText, comptime _: []const u8, _: std.fmt.FormatOptions, writer: anytype) !void {
+        const magnitude = @abs(self.value);
+        const plain = magnitude == 0 or !std.math.isFinite(self.value) or (magnitude >= 1e-4 and magnitude < 1e16);
+        if (plain) try writer.print("{d}", .{self.value}) else try writer.print("{e}", .{self.value});
     }
 };
 
