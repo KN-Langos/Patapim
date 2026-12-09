@@ -33,7 +33,7 @@ pub fn evalImport(self: *Self, node_id: usize, node: ast.Node, env: *runtime.Env
 }
 
 // Runs an imported file in its own top-level scope, the first time it is imported.
-fn runModule(self: *Self, module: *const Program.Module) Self.Error!runtime.ModuleValue {
+fn runModule(self: *Self, module: *const Program.Module) Self.Error!*const runtime.ModuleValue {
     if (self.modules.get(module)) |value| return value;
 
     // The scope lives for the whole run: the file's functions keep using it.
@@ -49,7 +49,8 @@ fn runModule(self: *Self, module: *const Program.Module) Self.Error!runtime.Modu
         else => return err,
     };
 
-    const value: runtime.ModuleValue = .{ .path = module.path, .env = env, .exports = module.exports };
+    const value = try self.mem_alloc_arena.allocator().create(runtime.ModuleValue);
+    value.* = .{ .path = module.path, .env = env, .exports = module.exports };
     try self.modules.put(self.allocator, module, value);
     return value;
 }

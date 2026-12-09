@@ -22,7 +22,7 @@ pub fn evalStructDeclaration(self: *Self, node: ast.Node, env: *runtime.Environm
         field_names[i] = field_name;
     }
 
-    var functions = std.StringHashMap(runtime.FunctionValue).init(self.mem_alloc_arena.allocator());
+    var functions = std.StringHashMap(*const runtime.FunctionValue).init(self.mem_alloc_arena.allocator());
     // Methods keep this environment (and the scope the struct is declared in) alive.
     const struct_env = try self.newEnv(env);
     try self.markCaptured(struct_env);
@@ -68,7 +68,7 @@ pub fn evalEnumDeclaration(self: *Self, node: ast.Node, env: *runtime.Environmen
     // Methods keep this environment (and the scope the enum is declared in) alive.
     const enum_env = try self.newEnv(env);
     try self.markCaptured(enum_env);
-    var methods = std.StringHashMap(runtime.FunctionValue).init(alloc);
+    var methods = std.StringHashMap(*const runtime.FunctionValue).init(alloc);
     for (enum_decl.decls) |decl_id| {
         const decl = try self.getNode(decl_id, node.span);
         const function_def = switch (decl.kind) {
@@ -140,8 +140,36 @@ pub fn evalStructLiteral(self: *Self, node: ast.Node, env: *runtime.Environment)
     return struct_value;
 }
 
-// Evaluates `target.member`: array members, tuple elements, struct fields and methods.
+// The result of `target.member`: a value, or a method together with the value it is called on.
+pub const Member = union(enum) {
+    value: runtime.RuntimeValue,
+    method: struct { function: *const runtime.FunctionValue, this: runtime.This, this_mutable: bool = true },
+    intrinsic: struct { function: *const runtime.IntrinsicFunctionValue, this: runtime.IntrinsicFunctionValue.Receiver },
+};
+
+// Evaluates `target.member` as a value. A method becomes a function bound to its target.
 pub fn evalMemberAccess(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    switch (try evalMember(self, node, env)) {
+        .value => |value| return value,
+        .method => |method| {
+            const bound = try self.mem_alloc_arena.allocator().create(runtime.FunctionValue);
+            bound.* = method.function.*;
+            bound.this = method.this;
+            bound.this_mutable = method.this_mutable;
+            return .{ .Function = bound };
+        },
+        .intrinsic => |method| {
+            const bound = try self.mem_alloc_arena.allocator().create(runtime.IntrinsicFunctionValue);
+            bound.* = method.function.*;
+            bound.this = method.this;
+            return .{ .IntrinsicFunction = bound };
+        },
+    }
+}
+
+// Evaluates `target.member`: array members, tuple elements, struct fields and methods.
+// Methods aren't bound to a new function value here, so calling one (`p.get()`) allocates nothing.
+pub fn evalMember(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!Member {
     const member_access = node.kind.member_access;
     const member = try self.getNode(member_access.member, node.span);
 
@@ -150,32 +178,27 @@ pub fn evalMemberAccess(self: *Self, node: ast.Node, env: *runtime.Environment) 
         const name = member.kind.identifier;
         if (std.mem.eql(u8, name, "len")) {
             const len = if (target == .Array) target.Array.items.len else target.String.len;
-            return .{ .Integer = @intCast(len) };
+            return .{ .value = .{ .Integer = @intCast(len) } };
         }
-        // Bind the method to this array or string.
         const methods = if (target == .Array) intrinsics.array_methods else intrinsics.string_methods;
-        if (methods.get(name)) |method| {
-            var bound = method;
-            bound.this = if (target == .Array) .{ .array = target.Array } else .{ .string = target.String };
-            return .{ .IntrinsicFunction = bound };
+        if (methods.getIndex(name)) |i| {
+            const this: runtime.IntrinsicFunctionValue.Receiver = if (target == .Array) .{ .array = target.Array } else .{ .string = target.String };
+            return .{ .intrinsic = .{ .function = &methods.values()[i], .this = this } };
         }
     } else if (target == .Tuple and member.kind == .integer_literal) {
         if (member.kind.integer_literal >= target.Tuple.len) {
             return self.report(.tuple_index_out_of_bounds, node.span, .{member.kind.integer_literal});
         }
 
-        return target.Tuple[member.kind.integer_literal];
+        return .{ .value = target.Tuple[member.kind.integer_literal] };
     } else if (target == .Struct) {
-        const field = target.Struct.fields.get(member.kind.identifier);
-        if (field != null) return field.?;
+        if (target.Struct.fields.get(member.kind.identifier)) |field| return .{ .value = field };
 
         if (target.Struct.type) |struct_type| {
             if (struct_type.methods.get(member.kind.identifier)) |method| {
-                // Bind the method to this struct. It may change it unless it is reached from a `const`.
-                var bound = method;
-                bound.this = .{ .@"struct" = target.Struct };
-                if (try self.rootBinding(member_access.target, env)) |root| bound.this_mutable = root.binding.is_mutable;
-                return .{ .Function = bound };
+                // The method may change the struct unless it is reached from a `const`.
+                const mutable = if (try self.rootBinding(member_access.target, env)) |root| root.binding.is_mutable else true;
+                return .{ .method = .{ .function = method, .this = .{ .@"struct" = target.Struct }, .this_mutable = mutable } };
             }
         }
 
@@ -186,7 +209,7 @@ pub fn evalMemberAccess(self: *Self, node: ast.Node, env: *runtime.Environment) 
         const module = target.Module;
         const name = member.kind.identifier;
         if (module.env.values.get(name)) |binding| {
-            if (module.hasExport(name)) return binding.value;
+            if (module.hasExport(name)) return .{ .value = binding.value };
             return self.report(.private_module_member, node.span, .{ name, module.path });
         }
         return self.report(.unknown_module_member, node.span, .{ module.path, name });
@@ -195,15 +218,12 @@ pub fn evalMemberAccess(self: *Self, node: ast.Node, env: *runtime.Environment) 
         const enum_type = target.Enum;
         const index = enum_type.variantIndex(member.kind.identifier) orelse
             return self.report(.unknown_enum_variant, node.span, .{ enum_type.name, member.kind.identifier });
-        return .{ .EnumVariant = .{ .type = enum_type, .index = index } };
+        return .{ .value = .{ .EnumVariant = .{ .type = enum_type, .index = index } } };
     }
     if (target == .EnumVariant) {
         const variant = target.EnumVariant;
         if (variant.type.methods.get(member.kind.identifier)) |method| {
-            // Bind the method to this variant.
-            var bound = method;
-            bound.this = .{ .variant = variant };
-            return .{ .Function = bound };
+            return .{ .method = .{ .function = method, .this = .{ .variant = variant } } };
         }
         return self.report(.unknown_field_or_method, node.span, .{ member.kind.identifier, variant.type.name });
     }

@@ -74,7 +74,7 @@ output: ?std.io.AnyWriter = null,
 // The loaded files, needed to run imports. Null if the program has no imports.
 program: ?*const Program = null,
 // Imported files that already ran, so each runs only once.
-modules: std.AutoHashMapUnmanaged(*const Program.Module, runtime.ModuleValue) = .empty,
+modules: std.AutoHashMapUnmanaged(*const Program.Module, *const runtime.ModuleValue) = .empty,
 
 pub const Self = @This();
 const LOG = std.log.scoped(.interpreter);
@@ -112,7 +112,7 @@ pub fn deinit(self: *Self) void {
 // Looks a name up in the scope chain, then among the built-in functions.
 pub fn lookup(env: *const runtime.Environment, name: []const u8) ?runtime.RuntimeValue {
     if (env.get(name)) |value| return value;
-    if (intrinsics.builtins.get(name)) |builtin| return .{ .IntrinsicFunction = builtin };
+    if (intrinsics.builtins.getIndex(name)) |i| return .{ .IntrinsicFunction = &intrinsics.builtins.values()[i] };
     return null;
 }
 
