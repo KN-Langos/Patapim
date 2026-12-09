@@ -185,6 +185,25 @@ pub fn visitWhileLoop(self: *Self, tree: *const ast.Tree, span: common.Span, loo
     _ = self.metadata.popScope();
 }
 
+pub fn visitTryCatch(self: *Self, tree: *const ast.Tree, span: common.Span, try_catch: ast.TryCatch, visitee: anytype) !void {
+    _ = span;
+    _ = visitee;
+
+    const body = try self.metadata.pushScope();
+    self.metadata.references[try_catch.body] = body;
+    try self.accept(tree, try_catch.body);
+    _ = self.metadata.popScope();
+
+    // The handler's scope has the caught error.
+    const handler = try self.metadata.pushScope();
+    self.metadata.references[try_catch.handler] = handler;
+    if (try_catch.binding) |binding| {
+        try self.metadata.currentScope().known_names.put(tree.getNodeUnsafe(binding).kind.identifier, binding);
+    }
+    try self.accept(tree, try_catch.handler);
+    _ = self.metadata.popScope();
+}
+
 pub fn visitForLoop(self: *Self, tree: *const ast.Tree, span: common.Span, loop: ast.ForLoop, visitee: anytype) !void {
     _ = span;
     _ = visitee;

@@ -200,6 +200,7 @@ pub const Interpreter = enum(u16) {
     invalid_map_key = 47,
     duplicate_map_key = 48,
     no_switch_case_matched = 49,
+    uncaught_throw = 50,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -247,6 +248,7 @@ pub const Interpreter = enum(u16) {
             .missing_struct_fields => .{ .message = "Missing {s} {s} in struct literal of type '{s}'.", .label = "Every field must be given a value.", .err = error.RuntimeError },
             .duplicate_struct_field => .{ .message = "Field '{s}' is given twice.", .label = "Given again here.", .err = error.RuntimeError },
             .invalid_map_key => .{ .message = "Map keys must be strings, integers, booleans or enum variants, not {s}.", .label = "Invalid key.", .err = error.RuntimeError },
+            .uncaught_throw => .{ .message = "Uncaught error: {s}", .label = "Thrown here.", .err = error.RuntimeError },
             .no_switch_case_matched => .{ .message = "No case of the switch matches {s}, and it has no 'else'.", .label = "Switch used as a value.", .err = error.RuntimeError },
             .duplicate_map_key => .{ .message = "Key '{s}' is given twice.", .label = "Given again here.", .err = error.RuntimeError },
             .unsortable_array => .{ .message = "Cannot sort {s} and {s} without a compare function. sort() without one takes only numbers or only strings.", .label = "Pass a compare function: sort((a, b) -> { ... }).", .err = error.RuntimeError },

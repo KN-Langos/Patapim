@@ -52,6 +52,8 @@ pub const NodeKind = union(enum) {
     switch_statement: Switch,
     switch_case: SwitchCase,
     for_loop: ForLoop,
+    try_catch: TryCatch,
+    throw_stmt: NodeId, // `throw value;`
     struct_decl: StructDecl,
     enum_decl: EnumDecl,
     conditional: Conditional,
@@ -207,6 +209,13 @@ pub const Switch = struct {
 pub const SwitchCase = struct {
     values: []const NodeId, // Empty for the `else` case.
     body: NodeId, // A code block or an expression.
+};
+
+// `try { body } catch (binding) { handler }`; the binding is optional (#170).
+pub const TryCatch = struct {
+    body: NodeId,
+    binding: ?NodeId, // An identifier.
+    handler: NodeId,
 };
 
 // For loop node. This is equivalent to the following code:

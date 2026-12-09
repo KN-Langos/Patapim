@@ -1,7 +1,10 @@
-//! Conditionals and loops.
+//! Conditionals, loops and error handling.
 
 const std = @import("std");
 
+const reportz = @import("reportz");
+
+const diagnostics = @import("../../diagnostics.zig");
 const ast = @import("../../parse/ast.zig");
 const Self = @import("../Interpreter.zig");
 const runtime = @import("../runtime.zig");
@@ -94,6 +97,77 @@ pub fn evalSwitch(self: *Self, node: ast.Node, env: *runtime.Environment) Self.E
         return self.report(.no_switch_case_matched, node.span, .{try subject.toString(self.mem_alloc_arena.allocator())});
     }
     return .Null;
+}
+
+// `throw value;`: reported as an uncaught error unless a `catch` takes it.
+pub fn evalThrow(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const value = try self.copyValue(try self.evalNode(node.kind.throw_stmt, env));
+    self.thrown = value;
+    return self.report(.uncaught_throw, node.span, .{try value.toString(self.mem_alloc_arena.allocator())});
+}
+
+// Interpreter errors that mean a bug in the interpreter, not in the program: never caught.
+const internal_errors = [_]diagnostics.Interpreter{ .node_not_found, .unsupported_binary_operator, .unsupported_unary_operator, .unsupported_node, .identifier_node_not_found, .name_not_identifier };
+
+// Whether `diagnostic` is a runtime error a `catch` can handle: an interpreter error,
+// other than the internal ones. Import errors (analysis and parse errors) aren't caught.
+fn isCatchable(diagnostic: reportz.reports.Diagnostic) bool {
+    const code = diagnostic.code orelse return false;
+    if (code[0] != diagnostics.Interpreter.prefix[0]) return false;
+    inline for (internal_errors) |internal| {
+        if (std.mem.eql(u8, code, comptime diagnostics.code(internal))) return false;
+    }
+    return true;
+}
+
+// `try { ... } catch (e) { ... }` (#170). A runtime error or a `throw` in the body runs the
+// handler with `e`: `#{ message, code, value }`. `break`, `continue` and `return` pass through.
+pub fn evalTryCatch(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {
+    const try_catch = node.kind.try_catch;
+    const log_len = self.diagnostic_log.items.len;
+
+    _ = self.evalNode(try_catch.body, env) catch |err| switch (err) {
+        error.Break, error.Continue, error.Return, error.OutOfMemory => return err,
+        else => {
+            if (self.diagnostic_log.items.len == log_len) return err;
+            const diagnostic = self.diagnostic_log.items[self.diagnostic_log.items.len - 1];
+            if (!isCatchable(diagnostic)) return err;
+
+            const is_throw = std.mem.eql(u8, diagnostic.code.?, comptime diagnostics.code(diagnostics.Interpreter.uncaught_throw));
+            var thrown: ?runtime.RuntimeValue = null;
+            if (is_throw) thrown = self.thrown;
+            self.thrown = null;
+            self.diagnostic_log.shrinkRetainingCapacity(log_len);
+
+            const handler_env = try self.newEnv(env);
+            defer self.releaseEnv(handler_env);
+            if (try_catch.binding) |binding| {
+                const error_value = try errorValue(self, diagnostic, thrown);
+                try self.define(handler_env, try self.symbolOf(binding), error_value, true, self.tree.getNodeUnsafe(binding).span);
+            }
+            _ = try self.evalNode(try_catch.handler, handler_env);
+        },
+    };
+    return .Null;
+}
+
+// The `e` of `catch (e)`: `message` (a string), `code` (e.g. "I025", `null` for a `throw`) and
+// `value` (the thrown value, `null` for a runtime error).
+fn errorValue(self: *Self, diagnostic: reportz.reports.Diagnostic, thrown: ?runtime.RuntimeValue) Self.Error!runtime.RuntimeValue {
+    const alloc = self.mem_alloc_arena.allocator();
+    const fields = try alloc.create(std.StringHashMap(runtime.RuntimeValue));
+    fields.* = .init(alloc);
+    if (thrown) |value| {
+        // A thrown string is the message itself; other values are printed.
+        try fields.put("message", if (value == .String) value else .{ .String = try value.toString(alloc) });
+        try fields.put("code", .Null);
+        try fields.put("value", value);
+    } else {
+        try fields.put("message", .{ .String = try alloc.dupe(u8, diagnostic.message) });
+        try fields.put("code", .{ .String = diagnostic.code.? });
+        try fields.put("value", .Null);
+    }
+    return .{ .Struct = .{ .type = null, .fields = fields } };
 }
 
 pub fn evalWhile(self: *Self, node: ast.Node, env: *runtime.Environment) Self.Error!runtime.RuntimeValue {

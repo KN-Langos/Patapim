@@ -234,6 +234,8 @@ pub fn parseAnyStatement(self: *Self) Self.Error!usize {
     if (try self.parseMaybeEnumDeclStatement()) |stmt| return stmt;
     if (try self.parseMaybeReturnStatement()) |stmt| return stmt;
     if (try self.parseMaybeBreakStatement()) |stmt| return stmt;
+    if (try self.parseMaybeTryCatch()) |stmt| return stmt;
+    if (try self.parseMaybeThrowStatement()) |stmt| return stmt;
     if (try self.parseMaybeContinueStatement()) |stmt| return stmt;
     // Temporary...
     if (try self.parseMaybeExpressionStatement()) |stmt| return stmt;
@@ -697,6 +699,40 @@ pub fn parseMaybeBreakStatement(self: *Self) !?usize {
     return try self.tree.addNode(.{
         .span = self.peekSpan(),
         .kind = .{ .break_stmt = {} },
+    });
+}
+
+// `try { ... } catch (e) { ... }` or `try { ... } catch { ... }`.
+pub fn parseMaybeTryCatch(self: *Self) !?usize {
+    if (try self.maybe(.KW_TRY) == null) return null;
+    try self.pushSpan();
+    defer _ = self.popSpan();
+
+    const body = try self.parseCodeBlock();
+    _ = try self.expect(.KW_CATCH);
+    var binding: ?usize = null;
+    if (try self.maybe(.LEFT_PAREN) != null) {
+        binding = try self.expectIdentifier();
+        _ = try self.expect(.RIGHT_PAREN);
+    }
+    const handler = try self.parseCodeBlock();
+    return try self.tree.addNode(.{
+        .span = self.peekSpan(),
+        .kind = .{ .try_catch = .{ .body = body, .binding = binding, .handler = handler } },
+    });
+}
+
+// `throw value;`
+pub fn parseMaybeThrowStatement(self: *Self) !?usize {
+    if (try self.maybe(.KW_THROW) == null) return null;
+    try self.pushSpan();
+    defer _ = self.popSpan();
+
+    const value = try self.parseExpression();
+    _ = try self.expect(.SEMICOLON);
+    return try self.tree.addNode(.{
+        .span = self.peekSpan(),
+        .kind = .{ .throw_stmt = value },
     });
 }
 
