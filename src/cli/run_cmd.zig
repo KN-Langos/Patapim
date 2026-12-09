@@ -47,8 +47,9 @@ fn runFile(cx: zli.CommandContext) !void {
     var library_paths_arena = std.heap.ArenaAllocator.init(cx.allocator);
     defer library_paths_arena.deinit();
     program.library_paths = try libraryPaths(library_paths_arena.allocator());
-    const main = program.loadFile(source_path) catch |err| return reportErrors(
+    const main = program.loadFile(source_path) catch |err| reportErrors(
         err,
+        source_path,
         cx.allocator,
         &program.source_cache,
         program.diagnostics.items,
@@ -68,8 +69,9 @@ fn runFile(cx: zli.CommandContext) !void {
     defer interpreter.deinit();
     interpreter.program = &program;
 
-    interpreter.interpret(main.root) catch |err| return reportErrors(
+    interpreter.interpret(main.root) catch |err| reportErrors(
         err,
+        source_path,
         cx.allocator,
         &program.source_cache,
         interpreter.diagnostic_log.items,
@@ -98,12 +100,34 @@ fn libraryPaths(allocator: std.mem.Allocator) ![]const []const u8 {
     return paths.toOwnedSlice();
 }
 
+// Prints the diagnostics in `log`, or a short message for `err` if there are none
+// (e.g. the file can't be read), and exits with status 1. No Zig stack trace is printed:
+// these are errors in the program being run, not in Patapim.
 fn reportErrors(
     err: anyerror,
+    path: []const u8,
     allocator: std.mem.Allocator,
     cache: *reportz.cache.SourceCache,
     log: []const reportz.reports.Diagnostic,
-) anyerror {
+) noreturn {
+    renderDiagnostics(allocator, cache, log) catch {};
+    if (log.len == 0) {
+        const reason = switch (err) {
+            error.FileNotFound => "file not found",
+            error.AccessDenied => "access denied",
+            error.IsDir => "it is a folder",
+            else => @errorName(err),
+        };
+        std.io.getStdErr().writer().print("error: cannot run '{s}': {s}\n", .{ path, reason }) catch {};
+    }
+    std.process.exit(1);
+}
+
+fn renderDiagnostics(
+    allocator: std.mem.Allocator,
+    cache: *reportz.cache.SourceCache,
+    log: []const reportz.reports.Diagnostic,
+) !void {
     var stderr_writer = std.io.getStdErr().writer().any();
     var renderer = reportz.Renderer{
         .allocator = allocator,
@@ -126,6 +150,4 @@ fn reportErrors(
         clamped.labels = labels;
         try renderer.render(&clamped);
     }
-
-    return err;
 }
