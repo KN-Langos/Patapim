@@ -114,6 +114,7 @@ pub const Parser = enum(u16) {
     misplaced_else = 6,
     invalid_closure_parameter = 7,
     unknown_parameter_type = 8,
+    block_in_switch_expression = 9,
 
     pub const prefix = "P";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .magenta };
@@ -126,6 +127,7 @@ pub const Parser = enum(u16) {
             .empty_parentheses => .{ .message = "Unexpected empty parentheses.", .label = "Found empty parentheses.", .err = error.UnexpectedToken },
             .unknown_parameter_type => .{ .message = "Unknown type '{s}'. Types are int, float, bool, string, function, array and tuple.", .label = "Unknown type.", .err = error.UnexpectedToken },
             .invalid_closure_parameter => .{ .message = "Closure parameters must be names.", .label = "Not a name.", .err = error.UnexpectedToken },
+            .block_in_switch_expression => .{ .message = "A switch used as a value needs an expression in each case, not a block.", .label = "Block here.", .err = error.UnexpectedToken },
             .misplaced_else => .{ .message = "'else' must be the last case of a switch.", .label = "Case after 'else', or a second 'else'.", .err = error.UnexpectedToken },
             .misplaced_pub => .{ .message = "'pub' is only allowed before a top-level fn, struct, enum, const, brr or native declaration.", .label = "Not allowed here.", .err = error.UnexpectedToken },
         };
@@ -197,6 +199,7 @@ pub const Interpreter = enum(u16) {
     duplicate_struct_field = 46,
     invalid_map_key = 47,
     duplicate_map_key = 48,
+    no_switch_case_matched = 49,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -244,6 +247,7 @@ pub const Interpreter = enum(u16) {
             .missing_struct_fields => .{ .message = "Missing {s} {s} in struct literal of type '{s}'.", .label = "Every field must be given a value.", .err = error.RuntimeError },
             .duplicate_struct_field => .{ .message = "Field '{s}' is given twice.", .label = "Given again here.", .err = error.RuntimeError },
             .invalid_map_key => .{ .message = "Map keys must be strings, integers, booleans or enum variants, not {s}.", .label = "Invalid key.", .err = error.RuntimeError },
+            .no_switch_case_matched => .{ .message = "No case of the switch matches {s}, and it has no 'else'.", .label = "Switch used as a value.", .err = error.RuntimeError },
             .duplicate_map_key => .{ .message = "Key '{s}' is given twice.", .label = "Given again here.", .err = error.RuntimeError },
             .unsortable_array => .{ .message = "Cannot sort {s} and {s} without a compare function. sort() without one takes only numbers or only strings.", .label = "Pass a compare function: sort((a, b) -> { ... }).", .err = error.RuntimeError },
             .native_invalid_result => .{ .message = "Native function '{s}' returned a value with an unknown tag ({d}).", .label = "Called here.", .err = error.RuntimeError },

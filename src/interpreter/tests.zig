@@ -187,6 +187,12 @@ const test_cases = [_]TestCase{
     .{ .src = "brr r = 0; switch (2) { 1 => r = 10, 2, 3 => r = 20, 2 => r = 30, else => r = 40, }", .expect = &.{.{ "r", "20" }} },
     .{ .src = "brr r = 0; switch (9) { 1 => r = 10, else => { r = 40; } }", .expect = &.{.{ "r", "40" }} },
     .{ .src = "brr r = 0; switch (9) { 1 => r = 10 }", .expect = &.{.{ "r", "0" }} },
+    // Switch expressions (#171).
+    .{ .src = "enum Color { RED, GREEN, BLUE } fn name(c) { return switch (c) { Color.RED => \"red\", Color.GREEN, Color.BLUE => \"cool\", else => \"other\" }; } brr a = name(Color.RED); brr b = name(Color.BLUE); brr c = name(5);", .expect = &.{ .{ "a", "red" }, .{ "b", "cool" }, .{ "c", "other" } } },
+    // A switch expression is an atom: `1 + switch ... * 2` is `1 + (switch ...) * 2`.
+    .{ .src = "brr n = 2; brr x = 1 + switch (n) { 1 => 10, 2 => 20, } * 2; brr a = [switch (n) { 2 => \"a\" }]; brr nested = switch (\"hi\") { \"hi\" => switch (n) { 2 => \"in\" } }; brr calls = 0; fn f() { calls += 1; return 2; } brr once = switch (f()) { 1 => 1, 2 => 2 };", .expect = &.{ .{ "x", "41" }, .{ "a", "[a]" }, .{ "nested", "in" }, .{ "calls", "1" }, .{ "once", "2" } } },
+    .{ .src = "brr r = switch (9) { 1 => \"one\", else => null };", .expect = &.{.{ "r", "null" }} },
+    .{ .src = "brr r = switch (2) { 1 => \"one\" };", .diagnostic = .no_switch_case_matched },
     .{ .src = "brr r = 0; switch (1) { }", .expect = &.{.{ "r", "0" }} },
     // Strings, enums, null, Integer == Float; a value of another type just doesn't match.
     .{ .src = "enum C { A, B, } fn f(x) { switch (x) { 1, \"1\" => { return \"one\"; } C.B => { return \"b\"; } null => { return \"null\"; } 2.0 => { return \"two\"; } } return \"none\"; } brr a = f(\"1\"); brr b = f(C.B); brr c = f(null); brr d = f(2); brr e = f(C.A); brr g = f(true);", .expect = &.{ .{ "a", "one" }, .{ "b", "b" }, .{ "c", "null" }, .{ "d", "two" }, .{ "e", "none" }, .{ "g", "none" } } },

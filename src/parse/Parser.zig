@@ -615,6 +615,12 @@ pub fn parseMaybeDoWhileLoop(self: *Self) !?usize {
 // `switch (subject) { 1, 2 => expression, Color.RED => { ... }, else => ... }`
 pub fn parseMaybeSwitchStatement(self: *Self) !?usize {
     if (try self.maybe(.KW_SWITCH) == null) return null; // This may not be a switch statement.
+    return try self.parseSwitch(false);
+}
+
+// The rest of a switch, after the `switch` keyword. In a switch expression every case body
+// is an expression, which gives the switch its value.
+pub fn parseSwitch(self: *Self, is_expression: bool) Self.Error!usize {
     try self.pushSpan();
     defer _ = self.popSpan();
 
@@ -640,6 +646,7 @@ pub fn parseMaybeSwitchStatement(self: *Self) !?usize {
         _ = try self.expect(.FAT_ARROW);
 
         const is_block = (try self.peek()).type == .LEFT_CURLY;
+        if (is_block and is_expression) return self.report(.block_in_switch_expression, (try self.peek()).span, .{});
         const body = if (is_block) try self.parseCodeBlock() else try self.parseExpression();
         try cases.append(try self.tree.addNode(.{
             .span = self.peekSpan(),
@@ -653,7 +660,7 @@ pub fn parseMaybeSwitchStatement(self: *Self) !?usize {
 
     return try self.tree.addNode(.{
         .span = self.peekSpan(),
-        .kind = .{ .switch_statement = .{ .subject = subject, .cases = try cases.toOwnedSlice() } },
+        .kind = .{ .switch_statement = .{ .subject = subject, .cases = try cases.toOwnedSlice(), .is_expression = is_expression } },
     });
 }
 
@@ -968,6 +975,7 @@ pub fn parseAtom(self: *Self) !usize {
         .KW_IF => {
             return try self.parseInlineConditional();
         },
+        .KW_SWITCH => return try self.parseSwitch(true),
         else => return self.report(.expected_expression_atom, token.span, .{}),
     };
 }
@@ -1752,6 +1760,13 @@ test "Parse switch statement" {
         if (bad_parser.parseMaybeSwitchStatement()) |_| return error.TestExpectedError else |_| {}
         if (bad[1]) |expected| try std.testing.expectEqualStrings(diagnostics.code(expected), bad_parser.diagnostic_log.getLast().code.?);
     }
+
+    // A switch used as a value takes expressions only (#171).
+    var expr_lexer: Lexer = .{ .source = "switch (x) { 1 => { a(); } }" };
+    var expr_parser = Self.init(std.testing.allocator, &expr_lexer);
+    defer expr_parser.deinit(true);
+    if (expr_parser.parseExpression()) |_| return error.TestExpectedError else |_| {}
+    try std.testing.expectEqualStrings(diagnostics.code(diagnostics.Parser.block_in_switch_expression), expr_parser.diagnostic_log.getLast().code.?);
 }
 
 test "Parse simple for loop statement" {
