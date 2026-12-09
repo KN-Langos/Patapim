@@ -73,7 +73,7 @@ for (element in collection) {
 
 **Key Features:**
 
-- Iterates over arrays, strings, and (in the future) other iterables
+- Iterates over arrays, strings and [maps](maps.md) (a map gives its keys)
 - Provides direct element access (not index)
 - Clean syntax for collection processing
 

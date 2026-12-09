@@ -933,6 +933,8 @@ pub fn parseAtom(self: *Self) !usize {
             const literal = if (token.type == .LEFT_SQUARE) try self.parseArrayLiteral() else literal: {
                 try self.pushSpan();
                 defer _ = self.popSpan();
+                // `#[...]` is a map, `#{...}` an anonymous struct.
+                if (try self.maybe(.LEFT_SQUARE) != null) break :literal try self.parseMapLiteralBody();
                 break :literal try self.parseStructLiteralBody(null);
             };
 
@@ -1118,6 +1120,35 @@ pub fn parseStructLiteralBody(self: *Self, target: ?usize) Self.Error!usize {
             .target = target,
             .fields = try fields.toOwnedSlice(),
         } },
+    });
+}
+
+// The rest of a map literal, after `#[`: `key: value, ...]`. Keys are expressions.
+pub fn parseMapLiteralBody(self: *Self) Self.Error!usize {
+    var entries = std.ArrayList(usize).init(self.tree.allocator());
+    errdefer entries.deinit();
+
+    while (try self.maybe(.RIGHT_SQUARE) == null) {
+        const key = try self.parseExpression();
+        try self.span_stack.append(self.tree.getNodeUnsafe(key).span.start);
+        defer _ = self.popSpan();
+
+        _ = try self.expect(.COLON);
+        const value = try self.parseExpression();
+        try entries.append(try self.tree.addNode(.{
+            .span = self.peekSpan(),
+            .kind = .{ .map_entry = .{ .key = key, .value = value } },
+        }));
+
+        if (try self.maybe(.COMMA) == null) {
+            _ = try self.expect(.RIGHT_SQUARE); // If we break we need to check this.
+            break;
+        }
+    }
+
+    return try self.tree.addNode(.{
+        .span = self.peekSpan(),
+        .kind = .{ .map_literal = .{ .entries = try entries.toOwnedSlice() } },
     });
 }
 

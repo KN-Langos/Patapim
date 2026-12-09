@@ -67,6 +67,24 @@ const test_cases = [_]TestCase{
     // Functions that change the array visit only the elements it had at the start.
     .{ .src = "brr a = [1, 2]; brr m = a.map((x) -> { a.push(x); return x; });", .expect = &.{ .{ "m", "[1,2]" }, .{ "a", "[1,2,1,2]" } } },
     .{ .src = "brr a = [1, 2, 3]; brr m = a.map((x) -> { a.pop(); return x; });", .expect = &.{.{ "m", "[1,2]" }} },
+    // Maps (#133).
+    .{ .src = "brr counts = #[]; for (w in [\"a\", \"b\", \"a\"]) { counts[w] = if (counts.has(w)) counts[w] + 1 else 1; }", .expect = &.{.{ "counts", "#[a: 2, b: 1]" }} },
+    .{ .src = "enum Color { RED, GREEN } brr m = #[1: \"one\", \"x\": 2, true: null, Color.RED: \"#f00\",]; brr a = m[1]; brr b = m[\"x\"]; brr c = m[Color.RED]; brr d = m[\"nope\"]; brr e = m[Color.GREEN]; brr f = m.has(true); brr g = m.has(false); brr n = m.len; brr l = len(m); brr t = type(m);", .expect = &.{ .{ "m", "#[1: one, x: 2, true: null, Color.RED: #f00]" }, .{ "a", "one" }, .{ "b", "2" }, .{ "c", "#f00" }, .{ "d", "null" }, .{ "e", "null" }, .{ "f", "true" }, .{ "g", "false" }, .{ "n", "4" }, .{ "l", "4" }, .{ "t", "map" } } },
+    // Integer and string keys are different keys; so are variants of different enums with the same index.
+    .{ .src = "enum A { X } enum B { Y } brr m = #[1: \"int\", \"1\": \"string\", A.X: \"a\", B.Y: \"b\"]; brr a = m[1]; brr b = m[\"1\"]; brr c = m[A.X]; brr d = m[B.Y];", .expect = &.{ .{ "a", "int" }, .{ "b", "string" }, .{ "c", "a" }, .{ "d", "b" } } },
+    .{ .src = "brr m = #[\"a\": 1]; m[\"b\"] = 2; m[\"a\"] += 10; m[\"a\"]++; brr k = m.keys(); brr v = m.values(); brr r = m.remove(\"a\"); brr r2 = m.remove(\"zz\"); brr after = m;", .expect = &.{ .{ "k", "[a,b]" }, .{ "v", "[12,2]" }, .{ "r", "12" }, .{ "r2", "null" }, .{ "after", "#[b: 2]" } } },
+    // Maps are references; a removed key keeps the others in order.
+    .{ .src = "brr m = #[1: 1, 2: 2, 3: 3]; brr n = m; n[4] = 4; n.remove(2); fn add(x) { x[5] = 5; } add(m); brr e = #[]; brr falsy = if (e) 1 else 0; brr truthy = if (m) 1 else 0;", .expect = &.{ .{ "m", "#[1: 1, 3: 3, 4: 4, 5: 5]" }, .{ "falsy", "0" }, .{ "truthy", "1" } } },
+    .{ .src = "brr m = #[\"x\": [1]]; m[\"x\"].push(2); brr a = m[\"x\"]; brr inner = #[\"a\": #[\"b\": 1]]; inner[\"a\"][\"b\"] = 2; brr s = #[]; s[\"me\"] = s;", .expect = &.{ .{ "a", "[1,2]" }, .{ "inner", "#[a: #[b: 2]]" }, .{ "s", "#[me: #[...]]" } } },
+    // `for` loops over the keys the map had when the loop started.
+    .{ .src = "brr m = #[\"a\": 1, \"b\": 2, \"c\": 3]; brr seen = []; for (k in m) { if (k == \"a\") { m.remove(\"b\"); m[\"d\"] = 4; } seen.push(k); } brr sum = 0; for (k in #[1: 0, 2: 0]) { sum += k; }", .expect = &.{ .{ "seen", "[a,b,c]" }, .{ "m", "#[a: 1, c: 3, d: 4]" }, .{ "sum", "3" } } },
+    .{ .src = "brr a = #[\"k\": 1][\"k\"]; brr b = #[].len; brr c = #[1: 2].keys();", .expect = &.{ .{ "a", "1" }, .{ "b", "0" }, .{ "c", "[1]" } } },
+    .{ .src = "brr m = #[1.5: 2];", .diagnostic = .invalid_map_key },
+    .{ .src = "brr m = #[]; m[[1]] = 2;", .diagnostic = .invalid_map_key },
+    .{ .src = "brr m = #[]; brr x = m[null];", .diagnostic = .invalid_map_key },
+    .{ .src = "brr m = #[]; m.has(1.0);", .diagnostic = .invalid_map_key },
+    .{ .src = "brr m = #[\"a\": 1, \"a\": 2];", .diagnostic = .duplicate_map_key },
+    .{ .src = "brr m = #[]; m.nope();", .diagnostic = .member_access_on_non_struct },
     .{ .src = "brr a = [3, 1.5, -2, 10]; a.sort(); brr w = [\"pear\", \"B\", \"apple\"]; w.sort(); brr e = []; e.sort();", .expect = &.{ .{ "a", "[-2,1.5,3,10]" }, .{ "w", "[B,apple,pear]" }, .{ "e", "[]" } } },
     .{ .src = "[1, \"a\"].sort();", .diagnostic = .unsortable_array },
     .{ .src = "[null].sort();", .diagnostic = .unsortable_array },

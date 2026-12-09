@@ -195,6 +195,8 @@ pub const Interpreter = enum(u16) {
     unsortable_array = 44,
     missing_struct_fields = 45,
     duplicate_struct_field = 46,
+    invalid_map_key = 47,
+    duplicate_map_key = 48,
 
     pub const prefix = "I";
     pub const color: reportz.ansi.AnsiColor = .{ .basic = .red };
@@ -241,6 +243,8 @@ pub const Interpreter = enum(u16) {
             .pop_empty_array => .{ .message = "Cannot pop from an empty array.", .label = "The array is empty.", .err = error.IndexOutOfBounds },
             .missing_struct_fields => .{ .message = "Missing {s} {s} in struct literal of type '{s}'.", .label = "Every field must be given a value.", .err = error.RuntimeError },
             .duplicate_struct_field => .{ .message = "Field '{s}' is given twice.", .label = "Given again here.", .err = error.RuntimeError },
+            .invalid_map_key => .{ .message = "Map keys must be strings, integers, booleans or enum variants, not {s}.", .label = "Invalid key.", .err = error.RuntimeError },
+            .duplicate_map_key => .{ .message = "Key '{s}' is given twice.", .label = "Given again here.", .err = error.RuntimeError },
             .unsortable_array => .{ .message = "Cannot sort {s} and {s} without a compare function. sort() without one takes only numbers or only strings.", .label = "Pass a compare function: sort((a, b) -> { ... }).", .err = error.RuntimeError },
             .native_invalid_result => .{ .message = "Native function '{s}' returned a value with an unknown tag ({d}).", .label = "Called here.", .err = error.RuntimeError },
             .call_depth_exceeded => .{ .message = "Maximum call depth ({d}) exceeded. Is there a recursion without an end?", .label = "Called here.", .err = error.RuntimeError },

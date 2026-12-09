@@ -176,7 +176,7 @@ fn callNativeWith(self: *Self, native_fn: *const runtime.NativeFunctionValue, va
             .IntrinsicFunction => .Function,
             .Tuple => .Tuple,
             .Struct => .Struct,
-            .Enum, .EnumVariant, .Module => .Unknown,
+            .Enum, .EnumVariant, .Module, .Map => .Unknown,
             .Null => .Unknown,
         };
 

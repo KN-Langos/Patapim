@@ -13,6 +13,7 @@ nav:
       - Functions: syntax/functions.md
       - Imports: syntax/imports.md
       - Loops: syntax/loops.md
+      - Maps: syntax/maps.md
       - Native Functions: syntax/native-functions.md
       - Operators: syntax/operators.md
       - Strings: syntax/strings.md

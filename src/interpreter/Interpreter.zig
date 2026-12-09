@@ -36,6 +36,7 @@ pub const evalStructLiteral = structs.evalStructLiteral;
 pub const evalMemberAccess = structs.evalMemberAccess;
 pub const evalArrayLiteral = collections.evalArrayLiteral;
 pub const evalTuple = collections.evalTuple;
+pub const evalMapLiteral = collections.evalMapLiteral;
 pub const evalIndexedAccess = collections.evalIndexedAccess;
 pub const evalImport = imports.evalImport;
 
@@ -276,6 +277,7 @@ pub fn evalNode(self: *Self, node_id: usize, env: *runtime.Environment) Self.Err
         .variable => |variable| @call(.never_inline, evalDeclaration, .{ self, variable.name, variable.expression, true, env }),
         .constant => |constant| @call(.never_inline, evalDeclaration, .{ self, constant.name, constant.expression, false, env }),
         .array_literal => @call(.never_inline, byId(evalArrayLiteral), .{ self, node_id, env }),
+        .map_literal => @call(.never_inline, byId(evalMapLiteral), .{ self, node_id, env }),
         .indexed_access => byId(evalIndexedAccess)(self, node_id, env),
         .member_access => byId(evalMemberAccess)(self, node_id, env),
         .assignment => byId(evalAssignment)(self, node_id, env),
@@ -372,7 +374,7 @@ pub fn evalAssignment(self: *Self, node: ast.Node, env: *runtime.Environment) !r
     return value;
 }
 
-// Stores `value` in the target `target_id`: a variable, struct field or array element.
+// Stores `value` in the target `target_id`: a variable, struct field, array element or map entry.
 // Errors are reported at `span`.
 pub fn assign(self: *Self, target_id: usize, value: runtime.RuntimeValue, span: common.Span, env: *runtime.Environment) Self.Error!void {
     const name_node = self.tree.getNode(target_id) orelse return self.report(.node_not_found, span, .{target_id});
@@ -386,6 +388,10 @@ pub fn assign(self: *Self, target_id: usize, value: runtime.RuntimeValue, span: 
 
             if (array == .String) {
                 return self.report(.string_immutable, span, .{});
+            }
+            if (array == .Map) {
+                try array.Map.put(try intrinsics.mapKey(self, span, index), value);
+                return;
             }
             if (array != .Array) {
                 return self.report(.not_indexable, span, .{@tagName(array)});

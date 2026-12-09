@@ -36,13 +36,14 @@ while (line != null) {    // read until the end of the input
 ```
 
 ## `len`
-The length of a string (in bytes), an array or a tuple. Same as `x.len`.
+The length of a string (in bytes), an array, a tuple or a map. Same as `x.len`.
 
 ```
 len("hello");     // 5
 len("é");         // 2, a string's length counts bytes
 len([1, 2, 3]);   // 3
 len((1, "a"));    // 2
+len(#["a": 1]);   // 1
 ```
 
 ## `type`
@@ -51,7 +52,7 @@ The name of a value's type, as a string.
 | Value | `type(value)` |
 |---|---|
 | `1`, `1.5`, `true`, `"s"` | `"int"`, `"float"`, `"bool"`, `"string"` |
-| `[1]`, `(1, 2)`, `null` | `"array"`, `"tuple"`, `"null"` |
+| `[1]`, `(1, 2)`, `#[1: 2]`, `null` | `"array"`, `"tuple"`, `"map"`, `"null"` |
 | functions, closures, built-ins, native functions | `"function"` |
 | a struct, e.g. `Point { x: 1 }` | its name: `"Point"` |
 | an anonymous struct, `#{ x: 1 }` | `"struct"` |
